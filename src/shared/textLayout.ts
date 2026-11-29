@@ -1,4 +1,5 @@
 import type { CustomTextLayout } from './types'
+import { TEXT_RANGES } from './textRanges'
 
 export const DEFAULT_TEXT_LAYOUT: CustomTextLayout = { x: 50, y: 50, width: 88, align: 'center', languageGap: 28 }
 const clamp = (value: unknown, min: number, max: number, fallback: number): number =>
@@ -6,7 +7,7 @@ const clamp = (value: unknown, min: number, max: number, fallback: number): numb
 
 export function normalizeTextLayout(value?: Partial<CustomTextLayout>): CustomTextLayout {
   return { x: clamp(value?.x, 0, 100, 50), y: clamp(value?.y, 0, 100, 50),
-    width: clamp(value?.width, 20, 98, 88), languageGap: clamp(value?.languageGap, 0, 100, 28),
+    width: clamp(value?.width, TEXT_RANGES.boxWidth.min, TEXT_RANGES.boxWidth.max, 88), languageGap: clamp(value?.languageGap, 0, TEXT_RANGES.languageGap.max, 28),
     align: value?.align === 'left' || value?.align === 'right' ? value.align : 'center' }
 }
 

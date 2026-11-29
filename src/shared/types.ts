@@ -106,6 +106,7 @@ export interface TextStyle {
   italic?: boolean
   stretch?: number
   verticalStretch?: number
+  lineHeight?: number
   tracking?: number
 }
 

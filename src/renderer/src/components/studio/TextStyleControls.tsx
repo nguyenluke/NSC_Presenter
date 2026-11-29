@@ -1,6 +1,8 @@
 import React, { useState } from 'react'
 import { TextStyle } from '@shared/types'
 import { FONT_FAMILIES } from '@shared/textStyle'
+import { TEXT_RANGES } from '@shared/textRanges'
+import { TextAdjustment } from './TextAdjustment'
 
 export const TextStyleControls: React.FC<{ value?: TextStyle; secondary: boolean; onChange: (patch: TextStyle) => Promise<void> }> = ({ value, secondary, onChange }) => {
   const [custom, setCustom] = useState(Boolean(value?.fontFamily && !FONT_FAMILIES.includes(value.fontFamily)))
@@ -24,11 +26,8 @@ export const TextStyleControls: React.FC<{ value?: TextStyle; secondary: boolean
       <button aria-label={`${prefix} italic`} aria-pressed={value?.italic ?? secondary}
         onClick={() => update({ italic: !(value?.italic ?? secondary) })} className="studio-field studio-style-button flex-1 italic">Italic</button>
     </div>
-    {([['stretch','Width / stretch',70,140,100,'%'],['verticalStretch','Height / vertical stretch',70,160,100,'%'],['tracking','Letter spacing',-3,12,0,'px']] as const).map(([key,label,min,max,fallback,unit]) =>
-      <label key={key} className="block text-[10px] text-zinc-400"><span className="flex justify-between"><span>{label}</span><span>{value?.[key] ?? fallback}{unit}</span></span>
-        <input aria-label={`${prefix} ${label}`} type="range" className="w-full accent-blue-500" min={min} max={max} step={1} value={value?.[key] ?? fallback}
-          onChange={event => update({ [key]: Number(event.target.value) })} />
-      </label>)}
+    {([['stretch','Width / stretch',100,'%'],['verticalStretch','Height / vertical stretch',100,'%'],['tracking','Letter spacing',0,'px'],['lineHeight','Line spacing',secondary ? 128 : 124,'%']] as const).map(([key,label,fallback,unit]) =>
+      <TextAdjustment key={key} label={label} ariaLabel={`${prefix} ${label}`} value={value?.[key] ?? fallback} {...TEXT_RANGES[key]} unit={unit} defaultValue={fallback} onChange={number => update({[key]:number})} />)}
     {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
   </div>
 }

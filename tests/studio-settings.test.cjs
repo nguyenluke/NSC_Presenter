@@ -152,3 +152,16 @@ test('enabled screen assignments and fullscreen mode persist across restart', as
   assert.equal(saved.enabled,true);assert.equal(saved.assignedDisplayId,1234);assert.equal(saved.windowMode,'fullscreen')
   assert.equal(saved.primaryTextStyle.verticalStretch,130)
 })
+
+
+test('expanded typography ranges preserve subtle values, extremes and safe finite rendering', () => {
+  const tall=textStyle({verticalStretch:400,stretch:300,lineHeight:250,tracking:40},false,64)
+  assert.equal(tall.fontSize,'256px');assert.equal(tall.lineHeight,2.5);assert.equal(tall.letterSpacing,'40px')
+  assert.ok(Math.abs(parseFloat(tall.width)-100/0.75)<0.001)
+  assert.equal(textStyle({verticalStretch:100.5},false,64).fontSize,'64.32px')
+  const invalid=textStyle({verticalStretch:NaN,stretch:Infinity,tracking:NaN,lineHeight:NaN},false,64)
+  assert.equal(invalid.fontSize,'64px');assert.equal(invalid.letterSpacing,'0px');assert.equal(invalid.lineHeight,1.24)
+  assert.equal(textStyle(undefined,false,64).lineHeight,undefined)
+  assert.equal(normalizeTextLayout({width:10,languageGap:240}).width,10)
+  assert.equal(normalizeTextLayout({width:10,languageGap:240}).languageGap,240)
+})
