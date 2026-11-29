@@ -62,7 +62,8 @@ export const PAD_SOUNDS: PadSound[] = [
 ]
 
 const FADE_SECONDS = 2.8
-const REVERB_SECONDS = 4.5
+export const PAD_FADE_OUT_SECONDS = 8
+export const REVERB_SECONDS = 4.5
 
 // Seeded, gently darkened stereo noise makes a repeatable diffuse reverb tail.
 function createReverb(ctx: BaseAudioContext): AudioBuffer {
@@ -87,7 +88,7 @@ interface PadVoice {
   dispose: () => void
 }
 
-/** One engine per audio drawer. Volume is independent of voice fade envelopes. */
+/** One engine per operator session. Volume is independent of voice fade envelopes. */
 export class WorshipPadEngine {
   private volume: GainNode
   private compressor: DynamicsCompressorNode
@@ -126,7 +127,9 @@ export class WorshipPadEngine {
     if (this.disposed) return
     const ctx = this.ctx
     const now = ctx.currentTime
-    this.stop()
+    this.stop(FADE_SECONDS)
+    // A new key/sound crossfades any remaining long stop-fade into the new voice.
+    for (const voice of this.voices) voice.release(FADE_SECONDS)
     // Rapid clicking must not accumulate an unlimited number of fading voices.
     for (const voice of [...this.voices].slice(0, Math.max(0, this.voices.size - 2))) {
       voice.release(0.08)
@@ -209,8 +212,8 @@ export class WorshipPadEngine {
     this.active = voice
   }
 
-  stop(): void {
-    this.active?.release(FADE_SECONDS)
+  stop(seconds = PAD_FADE_OUT_SECONDS): void {
+    this.active?.release(seconds)
     this.active = null
   }
 

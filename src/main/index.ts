@@ -96,7 +96,11 @@ function createOperatorWindow(): void {
 
   operatorWindow.on('ready-to-show', () => {
     operatorWindow?.show()
+    displayRouter.syncOutputWindows(db.getOutputProfiles(), liveState, operatorWindow)
   })
+  const sendWindowState = (): void => { if (operatorWindow && !operatorWindow.isDestroyed()) operatorWindow.webContents.send('nsc:window-maximized-changed', operatorWindow.isMaximized()) }
+  operatorWindow.on('maximize', sendWindowState)
+  operatorWindow.on('unmaximize', sendWindowState)
 
   operatorWindow.on('closed', () => {
     operatorWindow = null
@@ -372,6 +376,7 @@ function registerIpcHandlers(): void {
     }
   })
 
+  ipcMain.handle('nsc:window-maximized', (event) => { requireOperator(event); return operatorWindow?.isMaximized() ?? false })
   ipcMain.on('nsc:window-control', (_e, action: 'minimize' | 'maximize' | 'close') => {
     if (!operatorWindow) return
     if (action === 'minimize') operatorWindow.minimize()
@@ -407,6 +412,7 @@ app.whenReady().then(async () => {
     (displays) => {
       if (operatorWindow && !operatorWindow.isDestroyed()) {
         operatorWindow.webContents.send('nsc:displays-changed', displays)
+        displayRouter.syncOutputWindows(db.getOutputProfiles(), liveState, operatorWindow)
       }
     },
     (profileId) => {

@@ -8,7 +8,7 @@ app.whenReady().then(async () => {
   let win
   try {
     const repo = path.resolve(__dirname, '..')
-    const script = esbuild.buildSync({ stdin: { resolveDir: repo, sourcefile: 'layout-test.tsx', loader: 'tsx', contents: `
+    const script = (await esbuild.build({ stdin: { resolveDir: repo, sourcefile: 'layout-test.tsx', loader: 'tsx', contents: `
       import React from 'react';
       import { createRoot } from 'react-dom/client';
       import { AudienceCanvas } from './src/renderer/src/components/outputs/AudienceCanvas';
@@ -64,6 +64,7 @@ app.whenReady().then(async () => {
         // Exercise the real operator handler and shortcut editor, with isolated fake IPC.
         let live = {...useStudioStore.getState().liveState, activeSongId:1, activeSlideGlobalIndex:0};
         let updates = 0;
+        let profileSaves = 0;
         let savedBindings = null;
         const customKeys = structuredClone(DEFAULT_SHORTCUTS);
         customKeys.next = ['KeyN']; customKeys.section2 = ['KeyC'];
@@ -71,9 +72,12 @@ app.whenReady().then(async () => {
           arrangement:['v1','c1'], sections:[{id:'v1',type:'Verse',label:'Verse 1',slides:[{id:'v'+id,primaryText:'Verse',secondaryText:''}]},
           {id:'c1',type:'Chorus',label:'Chorus',slides:[{id:'c'+id,primaryText:'Chorus',secondaryText:''}]}]});
         window.nscApi = {
+          getWindowMaximized: async()=>false,
+          onWindowMaximized: callback=>{window.setTestMaximized=callback;return ()=>{}},
+          windowControl: action=>{window.lastWindowAction=action},
           getShortcuts: async()=>customKeys,
           saveShortcuts: async(bindings)=>(savedBindings=bindings),
-          saveOutputProfile: async(profile)=>[profile],
+          saveOutputProfile: async(profile)=>{profileSaves++;return [profile]},
           updateLiveState: async(patch)=>{updates++; live={...live,...patch}; return live;}
         };
         useStudioStore.setState({initialized:true, songs:[song(1),song(2)], selectedSongId:2, temporarySongs:{},
@@ -87,6 +91,38 @@ app.whenReady().then(async () => {
         press('KeyC','c',document.querySelector('input[placeholder="Filter library..."]')); await wait();
         check(updates===before,'Shortcut fired while typing');
         const button = text => [...document.querySelectorAll('button')].find(el=>el.textContent.trim()===text);
+        window.__audio={plays:0,stops:0,disposes:0,closes:0,trackPauses:0,trackPlays:0};
+        window.AudioContext=class {state='running';resume(){return Promise.resolve()}close(){window.__audio.closes++;return Promise.resolve()}};
+        window.Audio=class {volume=1;loop=false;onended=null;constructor(url){this.src=url}play(){window.__audio.trackPlays++;return Promise.resolve()}pause(){window.__audio.trackPauses++}};
+        button('Audio').click();await wait();
+        document.querySelector('[data-pad-key="C"]').click();await wait();
+        check(window.__audio.plays===1,'Pad did not start');
+        for(const menu of ['Timers','Msgs','Keys','Screens','Bible','Edit','Reflow']){
+          button(menu).click();await wait();
+          check(document.querySelector('[aria-label="Now playing audio"]').textContent.includes('Warm Sanctuary'),'Now Playing missing in '+menu);
+          check(window.__audio.stops===0 && window.__audio.closes===0,'Menu '+menu+' stopped pad');
+          button('Audio controls').click();await wait();
+          check(document.querySelector('[data-pad-key="C"]').getAttribute('aria-pressed')==='true','Playing key lost on returning from '+menu);
+          check(window.__audio.plays===1,'Pad restarted on returning from '+menu);
+          document.querySelector('[aria-label="Close audio controls"]').click();await wait();
+          button('Show').click();await wait();button('Audio').click();await wait();
+        }
+        const sound=document.querySelector('[aria-label="Pad sound"]');const originalSound=sound.value;
+        button('Timers').click();await wait();button('Audio controls').click();await wait();
+        check(document.querySelector('[aria-label="Pad sound"]').value===originalSound,'Pad sound selection reset');
+        document.querySelector('[aria-label="Close audio controls"]').click();await wait();button('Audio').click();await wait();
+        button('Fade out audio').click();await wait();check(window.__audio.stops===1,'Global fade did not stop pad');
+        useStudioStore.setState({audioTracks:[{id:80,title:'Test walk-in track',url:'nsc-media://asset/test.mp3',category:'Pre-Service Music'}]});await wait();
+        document.querySelector('[data-audio-track-id="80"]').click();await wait();
+        check(window.__audio.trackPlays===1,'Imported audio did not start');
+        button('Timers').click();await wait();button('Edit').click();await wait();
+        check(window.__audio.trackPauses===0,'Menu switch paused imported audio');
+        check(document.querySelector('[aria-label="Now playing audio"]').textContent.includes('Test walk-in track'),'Track status missing');
+        button('Fade out audio').click();await new Promise(resolve=>setTimeout(resolve,2000));
+        check(window.__audio.trackPauses===0,'Track fade still stops too suddenly');
+        await new Promise(resolve=>setTimeout(resolve,6300));
+        check(window.__audio.trackPauses===1,'Explicit track fade did not pause');
+        button('Show').click();await wait();
         button('Keys').click(); await wait(); button('Customize shortcuts').click(); await wait();
         press('KeyC','c'); await wait(); check(updates===before,'Shortcut fired behind dialog');
         const dialog = document.querySelector('[aria-label="Customize keyboard shortcuts"]');
@@ -98,39 +134,59 @@ app.whenReady().then(async () => {
         button('Save shortcuts').click(); await wait();
         check(savedBindings.next.includes('KeyM'),'Recorded shortcut was not saved');
         press('KeyM','m'); await wait(); check(updates===before+1,'Saved shortcut not used by operator');
+        const saveCountBeforeText=updates;
+        const profileSavesBeforeText=profileSaves;
+        document.querySelector('[aria-label="Maximize window"]').click();await wait();
+        check(window.lastWindowAction==='maximize','Square maximize button failed');
+        window.setTestMaximized(true);await wait();
+        check(document.querySelector('[aria-label="Restore window"]'),'Restore state not reflected');
         button('Text').click(); await wait();
-        [...document.querySelectorAll('button')].find(el=>el.textContent.includes('Customize text position')).click(); await wait();
-        const widthSlider = document.querySelector('[aria-label="Text box width"]');
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(widthSlider,'30');
-        widthSlider.dispatchEvent(new Event('input',{bubbles:true})); await wait();
-        check(useStudioStore.getState().outputProfiles[0].verticalAlign==='center','Draft position affected live output before Apply');
-        button('Apply layout').click(); await wait();
-        check(useStudioStore.getState().outputProfiles[0].verticalAlign==='custom','Custom position did not apply');
-        check(useStudioStore.getState().outputProfiles[0].customTextLayout.width===30,'Draft width did not apply');
-        button('Top').click(); await wait();
-        check(useStudioStore.getState().outputProfiles[0].verticalAlign==='top','Preset did not replace custom positioning');
+        check(document.querySelector('[aria-modal="true"][aria-label="Text formatting"]'),'Text editor is not a modal window');
         check(!document.querySelector('[aria-label="Language 1 font"]'),'Advanced font controls visible by default');
-        const advanced=[...document.querySelectorAll('button')].find(el=>el.textContent.includes('Advanced text settings'));
-        advanced.click();await wait();
-        check(advanced.getAttribute('aria-expanded')==='true','Advanced settings did not expand');
-        const font=document.querySelector('[aria-label="Language 1 font"]');
-        font.value='Georgia';font.dispatchEvent(new Event('change',{bubbles:true}));await wait();
-        document.querySelector('[aria-label="Language 1 bold"]').click();await wait();
-        check(useStudioStore.getState().outputProfiles[0].primaryTextStyle.fontFamily==='Georgia','Font picker did not save');
-        check(useStudioStore.getState().outputProfiles[0].primaryTextStyle.bold===false,'Style controls overwrote or missed selection');
-        advanced.click();await wait();
-        check(!document.querySelector('[aria-label="Language 1 font"]'),'Advanced settings did not collapse');
-        check(useStudioStore.getState().outputProfiles[0].primaryTextStyle.fontFamily==='Georgia','Hiding advanced settings changed saved style');
-        advanced.click();await wait();
+        button('Custom position').click();await wait();
+        const setRange=async(label,value)=>{const el=document.querySelector('[aria-label="'+label+'"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,String(value));el.dispatchEvent(new Event('input',{bubbles:true}));await wait();};
+        await setRange('Text box width',30);
+        check(useStudioStore.getState().outputProfiles[0].verticalAlign==='center','Draft position affected live output');
+        button('Advanced text settings').click();await wait();
+        const font=document.querySelector('[aria-label="Language 1 font"]');font.value='Georgia';font.dispatchEvent(new Event('change',{bubbles:true}));await wait();
+        await setRange('Language 1 Height / vertical stretch',280);
+        const heightNumber=document.querySelector('[aria-label="Language 1 Height / vertical stretch value"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(heightNumber,'280.5');heightNumber.dispatchEvent(new Event('input',{bubbles:true}));await wait();
+        await setRange('Language 1 Line spacing',155);
+        await setRange('Language 1 Letter spacing',1.5);
+        document.querySelector('[aria-label="Reset Language 1 Letter spacing"]').click();await wait();
+        check(document.querySelector('[aria-label="Language 1 Letter spacing value"]').value==='0','Individual control reset failed');
+        check(!useStudioStore.getState().outputProfiles[0].primaryTextStyle,'Draft typography saved before Apply');
+        check(updates===saveCountBeforeText && profileSaves===profileSavesBeforeText,'Draft changes sent live or save IPC');
+        const textDialog=document.querySelector('[role="dialog"][aria-label="Text formatting"]');
+        const previewP=textDialog.querySelector('[data-text-position] p');
+        check(previewP, 'Preview missing: '+textDialog.innerHTML.slice(0,2500));
+        check(Math.abs(parseFloat(getComputedStyle(previewP).fontSize)-179.52)<1,'Vertical stretch missing from draft preview');
+        button('Apply').click();await wait();
+        check(useStudioStore.getState().outputProfiles[0].customTextLayout.width===30,'Custom position did not apply');
+        check(useStudioStore.getState().outputProfiles[0].primaryTextStyle.fontFamily==='Georgia','Font draft did not apply');
+        check(useStudioStore.getState().outputProfiles[0].primaryTextStyle.verticalStretch===280.5,'Vertical stretch did not apply');
+        check(useStudioStore.getState().outputProfiles[0].primaryTextStyle.lineHeight===155,'Line spacing did not apply');
+        await setRange('Language 1 Width / stretch',160);
+        const heightLabel=[...document.querySelectorAll('label')].find(label=>label.textContent==='Height / vertical stretch');
+        heightLabel.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));await wait();
+        check(document.querySelector('[aria-label="Language 1 Height / vertical stretch value"]').value==='100','Double-click label did not reset height');
+        check(document.querySelector('[aria-label="Language 1 Width / stretch value"]').value==='160','Label reset changed another setting');
+        check(useStudioStore.getState().outputProfiles[0].primaryTextStyle.verticalStretch===280.5,'Double-click reset affected live output');
+        button('Basic').click();await wait();await setRange('Language 1 font size',110);
+        document.querySelector('[aria-label="Language 1 font size"]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));await wait();
+        check(document.querySelector('[aria-label="Language 1 font size value"]').value==='64','Double-click slider did not reset size');
+        check(profileSaves===profileSavesBeforeText+1,'Double-click reset saved before Apply');
         button('Reset text to defaults').click();await wait();
+        check(useStudioStore.getState().outputProfiles[0].primaryTextStyle.verticalStretch===280.5,'Reset saved without Apply');
+        button('Cancel').click();await wait();
+        button('Text').click();await wait();button('Reset text to defaults').click();await wait();button('Apply').click();await wait();
         const resetProfile=useStudioStore.getState().outputProfiles[0];
         check(resetProfile.verticalAlign==='center' && resetProfile.languageMode==='both','Reset did not restore centered bilingual layout');
         check(resetProfile.primaryFontSize===64 && resetProfile.secondaryFontSize===42 && resetProfile.secondaryColor==='#FCD34D','Reset did not restore sizes/colors');
-        check(!resetProfile.primaryTextStyle.fontFamily && resetProfile.primaryTextStyle.bold===undefined,'Reset retained customized typography');
-        check(document.querySelector('[aria-label="Language 1 font"]').value==='','Reset font picker is stale');
-        check(resetProfile.customTextLayout.width===88,'Reset retained custom position');
+        check(!resetProfile.primaryTextStyle.fontFamily && !resetProfile.primaryTextStyle.verticalStretch,'Reset retained typography');
         check(resetProfile.id===profile.id && resetProfile.windowMode==='virtual','Reset changed screen configuration');
-        document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));await wait();
+        button('Cancel').click();await wait();
         useStudioStore.setState({liveState:{...useStudioStore.getState().liveState,timerSeconds:-61,timerMode:'countdown'}});
         button('Timers').click();await wait();
         check(document.querySelector('[data-timer-state="OVERTIME"]').classList.contains('text-red-400'),'Operator overtime is not red');
@@ -149,17 +205,24 @@ app.whenReady().then(async () => {
         root.render(<StageMonitorCanvas profile={profile} liveState={{...useStudioStore.getState().liveState,timerSeconds:-61,timerMode:'countdown'}} />);await wait();
         check(document.body.textContent.includes('OVERTIME +01:01'),'Stage overtime missing');
         check(document.querySelector('[alt="Current sermon page"]'),'Stage sermon preview missing');
+        useStudioStore.setState({selectedDocumentId:null,liveState:{...useStudioStore.getState().liveState,...state},outputProfiles:[{...profile,name:'Audience screen',enabled:false,windowMode:'virtual',assignedDisplayId:null}]});
+        root.render(<OperatorStudioView />);await wait();button('Text').click();await wait();button('Advanced text settings').click();await wait();
+        await setRange('Language 1 Height / vertical stretch',130);await wait();
         return { passed:true, presets:['top','center','bottom'], customNoticeClearance:true, alignment:true, width:true, spacing:true,
           customShortcuts:true, typingSuppression:true, modalSuppression:true, duplicateDetection:true, recordedBinding:true, previewApply:true };
       } catch(error) { return {error:error.message, stack:error.stack}; } };
-    ` }, bundle: true, write: false, platform: 'browser', format: 'iife', tsconfig: path.join(repo, 'tsconfig.web.json') }).outputFiles[0].text
+    ` }, bundle: true, write: false, platform: 'browser', format: 'iife', tsconfig: path.join(repo, 'tsconfig.web.json'), plugins: [{name:'silent-audio-lifecycle',setup(build){build.onLoad({filter:/worshipPads\.ts$/}, args => {
+      const source=fs.readFileSync(args.path,'utf8');return {loader:'ts',contents:source.slice(0,source.indexOf('export class WorshipPadEngine'))+`export class WorshipPadEngine { constructor(){} play(){window.__audio.plays++} stop(){window.__audio.stops++} setVolume(){} dispose(){window.__audio.disposes++} }`}
+    })}}] })).outputFiles[0].text
     win = new BrowserWindow({ show: false, width: 1920, height: 1080,
-      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
+      webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
     await win.loadURL('data:text/html,' + encodeURIComponent('<style>body{margin:0}#root{width:1920px;height:1080px}</style><div id="root"></div>'))
     const assets = path.join(repo, 'out/renderer/assets')
     await win.webContents.insertCSS(fs.readFileSync(path.join(assets, fs.readdirSync(assets).find(file => file.endsWith('.css'))), 'utf8'))
     await win.webContents.executeJavaScript(script)
     const result = await win.webContents.executeJavaScript('window.runLayoutTests()')
+    await new Promise(resolve => setTimeout(resolve, 200))
+    if(process.env.NSC_TEXT_SCREENSHOT) fs.writeFileSync(process.env.NSC_TEXT_SCREENSHOT,(await win.capturePage()).toPNG())
     if (result.error) throw new Error(result.stack)
     console.log(JSON.stringify(result))
   } catch (error) { console.error(error); process.exitCode = 1 }

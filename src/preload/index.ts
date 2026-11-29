@@ -40,6 +40,12 @@ const nscApi = {
   resolveLibraryConflict: (sharedId: string, choice: 'local' | 'shared', revision: number): Promise<LibraryPayload> =>
     ipcRenderer.invoke('nsc:library-resolve', sharedId, choice, revision),
 
+  getWindowMaximized: (): Promise<boolean> => ipcRenderer.invoke('nsc:window-maximized'),
+  onWindowMaximized: (callback: (maximized: boolean) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, maximized: boolean): void => callback(maximized)
+    ipcRenderer.on('nsc:window-maximized-changed', handler)
+    return () => ipcRenderer.removeListener('nsc:window-maximized-changed', handler)
+  },
   bootstrap: (): Promise<InitialBootstrapPayload> => ipcRenderer.invoke('nsc:bootstrap'),
 
   updateLiveState: (partial: Partial<LivePresentationState>): Promise<LivePresentationState> =>

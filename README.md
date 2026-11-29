@@ -54,7 +54,7 @@ Section shortcut badges follow the selected song's arrangement from left to righ
 
 Open **Keys → Customize shortcuts** to add/remove key combinations, then **Save shortcuts**. Duplicates and common reserved combinations are rejected. **Restore defaults** fills the editor with the standard bindings; Save keeps them. Typing, editing, and dialogs pause presentation shortcuts. Output-window **Esc** remains an emergency exit regardless of customized operator bindings. Keyboard settings are saved in `NSC_Data/keyboard-shortcuts.json` on this PC, outside the song sync and database backup.
 
-Open **Text**, choose an audience screen (or all screens), then **Customize text position**. Drag the preview or use horizontal/vertical position, box width, alignment, and language spacing controls. **Apply layout** sends the draft to the chosen screen(s) and saves it in the local screen profile. Preview edits alone do not change live output. Custom layouts stay inside the canvas and below audience notices; narrow the text box to move it farther left or right. Check your longest lyrics in preview and adjust sizes/width as needed.
+Open **Text**, choose an audience screen (or all screens), then **Custom position**. Drag the draft preview or adjust horizontal/vertical position, box width, alignment, and language spacing. **Apply** saves the draft and updates the chosen screen(s). Top/Center/Bottom remain under Basic. Custom layouts stay inside the canvas and below audience notices; narrow the text box to move it farther left or right. Check long lyrics in preview before applying.
 
 **Top**, **Center**, and **Bottom** remain immediate presets. A Theme also returns to its preset position. Previous custom settings are retained for later adjustments. Each audience screen may have a different layout; Stage retains its separate confidence-monitor layout. Custom screen settings travel in the SQLite backup but are not shared through song sync.
 
@@ -78,7 +78,7 @@ Open **Audio**, choose **Pad sound**, then click one of the 12 keys. Five origin
 - **Radiant Shimmer:** bright, slowly moving octave layers.
 - **Deep Prayer:** dark, low tones beneath speaking or prayer.
 
-Switching sounds or keys crossfades over 2.8 seconds. Click the playing key or **Fade Out** to stop; the reverb tail decays naturally. Root/fifth/octave voicings work under major or minor songs. Sharp/flat labels share the same pitch. Volume includes zero for mute. Leaving the Audio drawer fades the pad out.
+Switching sounds or keys crossfades over 2.8 seconds. Click the playing key or **Fade Out** for an 8-second release; the reverb tail decays naturally. Root/fifth/octave voicings work under major or minor songs. Sharp/flat labels share the same pitch. Volume includes zero for mute. Changing menus keeps pads and imported tracks playing. The main operator session owns playback; leaving or reopening the Audio drawer does not stop, restart, or reset it.
 
 These are original sounds inspired by spacious ambient worship pads, not recordings from Atmosphere V3. No downloads, database storage, or network access are needed for built-in pads. Imported MP3/WAV playback remains separate.
 
@@ -96,7 +96,7 @@ Run `npm run test:sync` for PostgreSQL/RLS and offline-sync integration tests, t
 
 Countdowns stay running after zero: **+00:01** means one second overtime. They turn amber in the final minute and red at zero and throughout overtime. The operator and Stage displays show **OVERTIME**. Pause freezes the current value; resetting or choosing a preset starts a fresh countdown. Ordinary elapsed timers remain green.
 
-Open **Text** and choose the audience screen(s) to format. Basic size, color, language, and position controls stay visible. Open **Advanced text settings** to reveal each language’s font picker, custom installed-font name, bold, italic, horizontal stretch, and letter-spacing controls. Advanced settings start collapsed whenever the Text panel opens; hiding them preserves your saved styling. **Reset text to defaults** inside Advanced restores centered bilingual text, the default fonts, 64/42 px sizes, white/gold colors, and the default custom-position draft for the selected screen(s), without changing screen assignments. These settings save locally per screen. Install custom fonts on the computer running Presenter; unavailable fonts fall back to the system sans-serif. Applying a theme restores that theme's default typography.
+Open **Text** for a large settings window with a fixed draft preview and **Basic**, **Advanced text settings**, and **Custom position** tabs. Basic controls include language, size, color and Top/Center/Bottom presets. Advanced includes installed fonts, bold, italic, independent width (25–300%) and height (25–400%) stretch, letter spacing (−8 to 40 px), and line spacing (80–250%). Drag the preview in Custom position or use its position, width, spacing, and alignment controls. Every change, including **Reset text to defaults**, affects only the draft until **Apply**. **Cancel**, Close, or Escape discards unapplied changes. Select one audience screen or all screens; settings persist locally per screen. The preview uses a still background and the slide present when the editor opens, or a bilingual sample. Custom fonts must be installed on the Presenter PC. Applying a theme restores that theme’s default typography.
 
 Use **+ Import Media** in any media bin and select a PDF or PowerPoint file; it opens as a sermon deck in **Sermon & Events**. The picker includes documents by default, with a dedicated **Sermon Documents (PDF / PowerPoint)** filter. You can also open **Media → Sermon & Events → Import PDF / PowerPoint**. Choose a `.pdf`, `.ppt`, or `.pptx` file, up to 100 MB and 200 pages. PDF rendering works offline without Office. PowerPoint files first require Microsoft PowerPoint or LibreOffice installed on the PC; close PowerPoint before using native conversion. If conversion fails, export the presentation to PDF and import that PDF. Native PowerPoint automation could not be verified in this development environment because Windows denied COM activation; rehearse this path on your church PC or use the tested PDF path.
 
@@ -107,3 +107,22 @@ Imported page images live in your selected **Media Folder**, with document metad
 Audience logo replacement already existed. Import the redesigned image under **Media → Logos**, click its tile to choose it, then use **Logo** to display it. The chosen logo is now remembered across restarts and fitted without cropping. Importing a new logo selects it immediately; if Logo is already live, the output updates.
 
 Developers: `npm run test:documents` checks offline PDF rendering, ordered page persistence, cancellation rollback, and database write failure recovery in an isolated Electron profile. The optional `NSC_TEST_POWERPOINT=1` environment variable also tests native PowerPoint conversion where automation is available.
+
+
+## Remembered screen assignments (0.1.7)
+
+Enabled output profiles reopen automatically on their saved connected displays when Presenter starts, using the saved fullscreen/virtual mode and text settings. Disconnected assigned screens stay inactive instead of falling back onto another monitor. Reconnecting the same display resumes its saved output; if the operating system changes its display ID, reassign it in Screens. Disabled outputs stay off, including profiles disabled with Escape. The operator maximize button now uses a square, with overlapping squares when maximized.
+
+
+Text controls in 0.1.8 pair sliders with editable number boxes and individual reset buttons. Width and height support half-percent slider steps; letter spacing uses 0.1 px steps. Font sizes span 12–240 px, custom text box widths 10–98%, and language spacing 0–240 px. Position supports half-percent steps. All controls retain draft preview / Apply behavior. Larger settings may need smaller fonts, fewer lyric lines, or a wider text box to fit; check the draft preview before applying.
+
+Double-click any numeric text control’s label or slider to reset only that control to its default. The adjacent reset button provides the same action. Individual resets remain draft changes until Apply.
+
+Text adjustment rows place the slider, number box, unit and individual reset on a single line. Basic font-size rows include their color picker on that same line. Labels remain above the row, with double-click reset behavior preserved.
+
+
+## Persistent audio playback (0.1.10)
+
+The Now Playing bar stays visible while pads or imported tracks play, including in Bible, Edit and Reflow. **Audio controls** opens the controls in an overlay without leaving your current workspace or discarding its draft. **Fade out audio** fades the active pad and imported track. You can still change keys/sounds and volume through the Audio drawer. Closing the app ends audio; playback does not restart automatically next launch. Track fades are cancelled when a new track starts so an old fade cannot stop the new track.
+
+In 0.1.11, explicit pad and imported-track stops fade over 8 seconds. Key/sound changes keep the 2.8-second crossfade. Imported tracks use a smooth cosine volume curve rather than coarse volume steps, and repeated fade clicks do not restart the countdown.

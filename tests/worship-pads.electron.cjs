@@ -29,7 +29,7 @@ app.whenReady().then(async () => {
       }
       const results = [];
       for (const sound of PAD_SOUNDS) {
-        const ctx = new OfflineAudioContext(2, 32000 * 12, 32000);
+        const ctx = new OfflineAudioContext(2, 32000 * 18, 32000);
         const engine = new WorshipPadEngine(ctx, 1);
         engine.play(130.8128, sound);
         const paused = ctx.suspend(4);
@@ -45,7 +45,8 @@ app.whenReady().then(async () => {
         }
         const body = rms(left, 3, 4, 32000);
         const attack = rms(left, 0, 0.1, 32000);
-        const tail = rms(left, 11, 12, 32000);
+        if (rms(left, 8, 9, 32000) < body * 0.1) throw Error(sound.id + ': stop faded too quickly');
+        const tail = rms(left, 17, 18, 32000);
         if (peak >= 0.98 || body < 0.005 || body > 0.3) throw Error(sound.id + ': unexpected level ' + peak + '/' + body);
         if (attack > body * 0.1 || tail > body * 0.002) throw Error(sound.id + ': fade not smooth or tail did not clear');
         if (difference < 0.01) throw Error(sound.id + ': missing stereo width');
@@ -53,7 +54,7 @@ app.whenReady().then(async () => {
         results.push({ sound: sound.name, peak: +peak.toFixed(4), rms: +body.toFixed(4), tail: +tail.toFixed(8) });
       }
       // Stress mid-attack crossfades, rapid changes, stop/restart and volume changes.
-      const ctx = new OfflineAudioContext(2, 32000 * 14, 32000);
+      const ctx = new OfflineAudioContext(2, 32000 * 20, 32000);
       const engine = new WorshipPadEngine(ctx, 0.55);
       engine.play(130.8128, PAD_SOUNDS[0]);
       let paused = ctx.suspend(0.5);
@@ -77,7 +78,7 @@ app.whenReady().then(async () => {
           maxStep = Math.max(maxStep, Math.abs(samples[i] - samples[i-1]));
         }
         if (maxStep > 0.08) throw Error('Abrupt crossfade discontinuity: ' + maxStep);
-        if (rms(samples, 13, 14, 32000) > 0.00001) throw Error('Stop left a hanging voice');
+        if (rms(samples, 19, 20, 32000) > 0.00001) throw Error('Stop left a hanging voice');
       }
       engine.dispose();
       return results;

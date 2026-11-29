@@ -118,10 +118,11 @@ test('countdowns continue into red overtime, pause safely, and ordinary elapsed 
 test('font styles preserve legacy defaults and remain independent per language/screen', async t => {
   assert.equal(textStyle(undefined,false).fontWeight,700)
   assert.equal(textStyle(undefined,true).fontStyle,'italic')
-  const custom={fontFamily:'Arial',bold:false,italic:true,stretch:120,tracking:2}
+  const custom={fontFamily:'Arial',bold:false,italic:true,stretch:120,verticalStretch:140,tracking:2}
   const style=textStyle(custom,false)
   assert.equal(style.fontWeight,400);assert.equal(style.fontStyle,'italic')
-  assert.equal(style.width,`${10000/120}%`)
+  assert.ok(Math.abs(parseFloat(textStyle(custom,false,64).fontSize)-89.6)<0.01)
+  assert.ok(Math.abs(parseFloat(style.width)-10000/120*1.4)<0.001)
   const db=new PresenterDatabase(folder(t));await db.init()
   const profile=db.getOutputProfiles()[0], pending=db.getPendingSongs()
   db.saveOutputProfile({...profile,primaryTextStyle:custom,secondaryTextStyle:{fontFamily:'Georgia',bold:true,italic:false}})
@@ -139,4 +140,28 @@ test('the chosen logo survives restart without changing songs or sync state', as
   const reopened=new PresenterDatabase(dir);await reopened.init()
   assert.equal(reopened.getPreferredLogo().id,first.id)
   assert.deepEqual(reopened.getPendingSongs(),pending)
+})
+
+
+test('enabled screen assignments and fullscreen mode persist across restart', async t => {
+  const dir=folder(t),db=new PresenterDatabase(dir);await db.init()
+  const audience=db.getOutputProfiles().find(p=>p.screenType==='audience')
+  db.saveOutputProfile({...audience,enabled:true,assignedDisplayId:1234,windowMode:'fullscreen',primaryTextStyle:{verticalStretch:130}})
+  const reopened=new PresenterDatabase(dir);await reopened.init()
+  const saved=reopened.getOutputProfiles().find(p=>p.id===audience.id)
+  assert.equal(saved.enabled,true);assert.equal(saved.assignedDisplayId,1234);assert.equal(saved.windowMode,'fullscreen')
+  assert.equal(saved.primaryTextStyle.verticalStretch,130)
+})
+
+
+test('expanded typography ranges preserve subtle values, extremes and safe finite rendering', () => {
+  const tall=textStyle({verticalStretch:400,stretch:300,lineHeight:250,tracking:40},false,64)
+  assert.equal(tall.fontSize,'256px');assert.equal(tall.lineHeight,2.5);assert.equal(tall.letterSpacing,'40px')
+  assert.ok(Math.abs(parseFloat(tall.width)-100/0.75)<0.001)
+  assert.equal(textStyle({verticalStretch:100.5},false,64).fontSize,'64.32px')
+  const invalid=textStyle({verticalStretch:NaN,stretch:Infinity,tracking:NaN,lineHeight:NaN},false,64)
+  assert.equal(invalid.fontSize,'64px');assert.equal(invalid.letterSpacing,'0px');assert.equal(invalid.lineHeight,1.24)
+  assert.equal(textStyle(undefined,false,64).lineHeight,undefined)
+  assert.equal(normalizeTextLayout({width:10,languageGap:240}).width,10)
+  assert.equal(normalizeTextLayout({width:10,languageGap:240}).languageGap,240)
 })
