@@ -78,7 +78,7 @@ Open **Audio**, choose **Pad sound**, then click one of the 12 keys. Five origin
 - **Radiant Shimmer:** bright, slowly moving octave layers.
 - **Deep Prayer:** dark, low tones beneath speaking or prayer.
 
-Switching sounds or keys crossfades over 2.8 seconds. Click the playing key or **Fade Out** to stop; the reverb tail decays naturally. Root/fifth/octave voicings work under major or minor songs. Sharp/flat labels share the same pitch. Volume includes zero for mute. Leaving the Audio drawer fades the pad out.
+Switching sounds or keys crossfades over 2.8 seconds. Click the playing key or **Fade Out** to stop; the reverb tail decays naturally. Root/fifth/octave voicings work under major or minor songs. Sharp/flat labels share the same pitch. Volume includes zero for mute. Changing menus keeps pads and imported tracks playing. The main operator session owns playback; leaving or reopening the Audio drawer does not stop, restart, or reset it.
 
 These are original sounds inspired by spacious ambient worship pads, not recordings from Atmosphere V3. No downloads, database storage, or network access are needed for built-in pads. Imported MP3/WAV playback remains separate.
 
@@ -119,3 +119,8 @@ Text controls in 0.1.8 pair sliders with editable number boxes and individual re
 Double-click any numeric text control’s label or slider to reset only that control to its default. The adjacent reset button provides the same action. Individual resets remain draft changes until Apply.
 
 Text adjustment rows place the slider, number box, unit and individual reset on a single line. Basic font-size rows include their color picker on that same line. Labels remain above the row, with double-click reset behavior preserved.
+
+
+## Persistent audio playback (0.1.10)
+
+The Now Playing bar stays visible while pads or imported tracks play, including in Bible, Edit and Reflow. **Audio controls** opens the controls in an overlay without leaving your current workspace or discarding its draft. **Fade out audio** fades the active pad and imported track. You can still change keys/sounds and volume through the Audio drawer. Closing the app ends audio; playback does not restart automatically next launch. Track fades are cancelled when a new track starts so an old fade cannot stop the new track.

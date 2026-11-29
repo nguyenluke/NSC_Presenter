@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React from 'react'
 import { FolderPlus, Music, Square, Trash2, Volume2 } from 'lucide-react'
 import { PAD_KEYS } from './padKeys'
-import { PAD_SOUNDS, WorshipPadEngine } from './worshipPads'
+import { PAD_SOUNDS } from './worshipPads'
+import type { OperatorAudioPlayback } from './useOperatorAudio'
 import { AudioCategory, AudioTrack } from '@shared/types'
 
 interface AudioBinDrawerProps {
+  playback: OperatorAudioPlayback
   tracks: AudioTrack[]
   onImportAudio: (category: AudioCategory) => Promise<void>
   onDeleteAudio: (id: number) => Promise<void>
@@ -17,109 +19,12 @@ interface AudioBinDrawerProps {
  */
 export const AudioBinDrawer: React.FC<AudioBinDrawerProps> = ({
   tracks,
+  playback,
   onImportAudio,
   onDeleteAudio
 }) => {
-  const [audioError, setAudioError] = useState('')
-  const [activePadKey, setActivePadKey] = useState<string | null>(null)
-  const [padSoundId, setPadSoundId] = useState(PAD_SOUNDS[0].id)
-  const [playingTrackId, setPlayingTrackId] = useState<number | null>(null)
-  const [volume, setVolume] = useState(0.55)
-
-  const audioCtxRef = useRef<AudioContext | null>(null)
-  const padEngineRef = useRef<WorshipPadEngine | null>(null)
-  const activePadRef = useRef<string | null>(null)
-  const padRequestRef = useRef(0)
-  const htmlAudioRef = useRef<HTMLAudioElement | null>(null)
-
-  const stopAmbientPadSmoothly = (): void => {
-    padRequestRef.current++
-    padEngineRef.current?.stop()
-    activePadRef.current = null
-    setActivePadKey(null)
-  }
-
-  const startPad = async (keyName: string, rootFreq: number, soundId: string): Promise<void> => {
-    const request = ++padRequestRef.current
-    setAudioError('')
-    try {
-      const ctx = audioCtxRef.current || new AudioContext()
-      audioCtxRef.current = ctx
-      if (!padEngineRef.current) padEngineRef.current = new WorshipPadEngine(ctx, volume)
-      if (ctx.state === 'suspended') await ctx.resume()
-      if (request !== padRequestRef.current) return
-      padEngineRef.current.play(rootFreq, PAD_SOUNDS.find((sound) => sound.id === soundId) ?? PAD_SOUNDS[0])
-      activePadRef.current = keyName
-      setActivePadKey(keyName)
-    } catch {
-      if (request !== padRequestRef.current) return
-      stopAmbientPadSmoothly()
-      setAudioError('Audio could not start. Check your audio output and try again.')
-    }
-  }
-
-  const togglePadKey = (keyName: string, rootFreq: number): void => {
-    if (activePadRef.current === keyName) {
-      stopAmbientPadSmoothly()
-    } else {
-      void startPad(keyName, rootFreq, padSoundId)
-    }
-  }
-
-  const changePadSound = (soundId: string): void => {
-    setPadSoundId(soundId)
-    const key = PAD_KEYS.find((key) => key.key === activePadRef.current)
-    if (key) void startPad(key.key, key.freq, soundId)
-  }
-
-  useEffect(() => {
-    padEngineRef.current?.setVolume(volume)
-    if (htmlAudioRef.current) {
-      htmlAudioRef.current.volume = volume
-    }
-  }, [volume])
-
-  useEffect(() => {
-    return () => {
-      padRequestRef.current++
-      activePadRef.current = null
-      const engine = padEngineRef.current
-      const ctx = audioCtxRef.current
-      padEngineRef.current = null
-      audioCtxRef.current = null
-      engine?.stop()
-      // Let the fade and reverb finish before releasing the audio device.
-      if (ctx) setTimeout(() => { engine?.dispose(); void ctx.close().catch(() => {}) }, 7600)
-      htmlAudioRef.current?.pause()
-    }
-  }, [])
-
-  const playOrFadeOutTrack = (track: AudioTrack): void => {
-    if (playingTrackId === track.id && htmlAudioRef.current) {
-      const el = htmlAudioRef.current
-      const startVol = el.volume
-      let step = 0
-      const fade = setInterval(() => {
-        step++
-        el.volume = Math.max(0, startVol * (1 - step / 15))
-        if (step >= 15) {
-          clearInterval(fade)
-          el.pause()
-          setPlayingTrackId(null)
-        }
-      }, 120)
-      return
-    }
-
-    htmlAudioRef.current?.pause()
-    const audio = new Audio(track.url)
-    audio.loop = track.category === 'Worship Pads'
-    audio.volume = volume
-    audio.play()
-    audio.onended = () => setPlayingTrackId(null)
-    htmlAudioRef.current = audio
-    setPlayingTrackId(track.id)
-  }
+  const { audioError, activePadKey, padSoundId, playingTrackId, volume, setVolume,
+    stopAmbientPadSmoothly, togglePadKey, changePadSound, playOrFadeOutTrack } = playback
 
   return (
     <div className="space-y-4">
@@ -219,6 +124,7 @@ export const AudioBinDrawer: React.FC<AudioBinDrawerProps> = ({
               return (
                 <div
                   key={t.id}
+                  data-audio-track-id={t.id}
                   onClick={() => playOrFadeOutTrack(t)}
                   className={`group px-2.5 py-2 rounded cursor-pointer flex items-center justify-between text-xs ${
                     active

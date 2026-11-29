@@ -87,7 +87,7 @@ interface PadVoice {
   dispose: () => void
 }
 
-/** One engine per audio drawer. Volume is independent of voice fade envelopes. */
+/** One engine per operator session. Volume is independent of voice fade envelopes. */
 export class WorshipPadEngine {
   private volume: GainNode
   private compressor: DynamicsCompressorNode

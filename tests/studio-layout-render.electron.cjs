@@ -8,7 +8,7 @@ app.whenReady().then(async () => {
   let win
   try {
     const repo = path.resolve(__dirname, '..')
-    const script = esbuild.buildSync({ stdin: { resolveDir: repo, sourcefile: 'layout-test.tsx', loader: 'tsx', contents: `
+    const script = (await esbuild.build({ stdin: { resolveDir: repo, sourcefile: 'layout-test.tsx', loader: 'tsx', contents: `
       import React from 'react';
       import { createRoot } from 'react-dom/client';
       import { AudienceCanvas } from './src/renderer/src/components/outputs/AudienceCanvas';
@@ -91,6 +91,36 @@ app.whenReady().then(async () => {
         press('KeyC','c',document.querySelector('input[placeholder="Filter library..."]')); await wait();
         check(updates===before,'Shortcut fired while typing');
         const button = text => [...document.querySelectorAll('button')].find(el=>el.textContent.trim()===text);
+        window.__audio={plays:0,stops:0,disposes:0,closes:0,trackPauses:0,trackPlays:0};
+        window.AudioContext=class {state='running';resume(){return Promise.resolve()}close(){window.__audio.closes++;return Promise.resolve()}};
+        window.Audio=class {volume=1;loop=false;onended=null;constructor(url){this.src=url}play(){window.__audio.trackPlays++;return Promise.resolve()}pause(){window.__audio.trackPauses++}};
+        button('Audio').click();await wait();
+        document.querySelector('[data-pad-key="C"]').click();await wait();
+        check(window.__audio.plays===1,'Pad did not start');
+        for(const menu of ['Timers','Msgs','Keys','Screens','Bible','Edit','Reflow']){
+          button(menu).click();await wait();
+          check(document.querySelector('[aria-label="Now playing audio"]').textContent.includes('Warm Sanctuary'),'Now Playing missing in '+menu);
+          check(window.__audio.stops===0 && window.__audio.closes===0,'Menu '+menu+' stopped pad');
+          button('Audio controls').click();await wait();
+          check(document.querySelector('[data-pad-key="C"]').getAttribute('aria-pressed')==='true','Playing key lost on returning from '+menu);
+          check(window.__audio.plays===1,'Pad restarted on returning from '+menu);
+          document.querySelector('[aria-label="Close audio controls"]').click();await wait();
+          button('Show').click();await wait();button('Audio').click();await wait();
+        }
+        const sound=document.querySelector('[aria-label="Pad sound"]');const originalSound=sound.value;
+        button('Timers').click();await wait();button('Audio controls').click();await wait();
+        check(document.querySelector('[aria-label="Pad sound"]').value===originalSound,'Pad sound selection reset');
+        document.querySelector('[aria-label="Close audio controls"]').click();await wait();button('Audio').click();await wait();
+        button('Fade out audio').click();await wait();check(window.__audio.stops===1,'Global fade did not stop pad');
+        useStudioStore.setState({audioTracks:[{id:80,title:'Test walk-in track',url:'nsc-media://asset/test.mp3',category:'Pre-Service Music'}]});await wait();
+        document.querySelector('[data-audio-track-id="80"]').click();await wait();
+        check(window.__audio.trackPlays===1,'Imported audio did not start');
+        button('Timers').click();await wait();button('Edit').click();await wait();
+        check(window.__audio.trackPauses===0,'Menu switch paused imported audio');
+        check(document.querySelector('[aria-label="Now playing audio"]').textContent.includes('Test walk-in track'),'Track status missing');
+        button('Fade out audio').click();await new Promise(resolve=>setTimeout(resolve,1950));
+        check(window.__audio.trackPauses===1,'Explicit track fade did not pause');
+        button('Show').click();await wait();
         button('Keys').click(); await wait(); button('Customize shortcuts').click(); await wait();
         press('KeyC','c'); await wait(); check(updates===before,'Shortcut fired behind dialog');
         const dialog = document.querySelector('[aria-label="Customize keyboard shortcuts"]');
@@ -179,7 +209,9 @@ app.whenReady().then(async () => {
         return { passed:true, presets:['top','center','bottom'], customNoticeClearance:true, alignment:true, width:true, spacing:true,
           customShortcuts:true, typingSuppression:true, modalSuppression:true, duplicateDetection:true, recordedBinding:true, previewApply:true };
       } catch(error) { return {error:error.message, stack:error.stack}; } };
-    ` }, bundle: true, write: false, platform: 'browser', format: 'iife', tsconfig: path.join(repo, 'tsconfig.web.json') }).outputFiles[0].text
+    ` }, bundle: true, write: false, platform: 'browser', format: 'iife', tsconfig: path.join(repo, 'tsconfig.web.json'), plugins: [{name:'silent-audio-lifecycle',setup(build){build.onLoad({filter:/worshipPads\.ts$/}, args => {
+      const source=fs.readFileSync(args.path,'utf8');return {loader:'ts',contents:source.slice(0,source.indexOf('export class WorshipPadEngine'))+`export class WorshipPadEngine { constructor(){} play(){window.__audio.plays++} stop(){window.__audio.stops++} setVolume(){} dispose(){window.__audio.disposes++} }`}
+    })}}] })).outputFiles[0].text
     win = new BrowserWindow({ show: false, width: 1920, height: 1080,
       webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
     await win.loadURL('data:text/html,' + encodeURIComponent('<style>body{margin:0}#root{width:1920px;height:1080px}</style><div id="root"></div>'))

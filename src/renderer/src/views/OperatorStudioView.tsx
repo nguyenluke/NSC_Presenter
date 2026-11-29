@@ -40,6 +40,7 @@ import { MediaBin, OutputProfile, Song } from '@shared/types'
 import { timerDisplay } from '@shared/timer'
 import { ScaledMonitorFrame } from '../components/outputs/ScaledMonitorFrame'
 import { AudioBinDrawer } from '../components/studio/AudioBinDrawer'
+import { useOperatorAudio } from '../components/studio/useOperatorAudio'
 import { BibleView } from '../components/studio/BibleView'
 import { DisplayMatrixModal } from '../components/studio/DisplayMatrixModal'
 import { ThemePicker } from '../components/studio/ThemePicker'
@@ -109,6 +110,7 @@ export const OperatorStudioView: React.FC = () => {
     exportBackup,
     importBackup
   } = useStudioStore()
+  const audioPlayback = useOperatorAudio()
   const songs = useMemo(() => savedSongs.map((song) => temporarySongs[song.id] ?? song),
     [savedSongs, temporarySongs])
   const [songActionBusy, setSongActionBusy] = useState(false)
@@ -127,6 +129,7 @@ export const OperatorStudioView: React.FC = () => {
   const [showSharedLibrary, setShowSharedLibrary] = useState(false)
   const [showMediaStorage, setShowMediaStorage] = useState(false)
   const [showDocumentImport, setShowDocumentImport] = useState(false)
+  const [showAudioOverlay, setShowAudioOverlay] = useState(false)
   const [visualImportBusy, setVisualImportBusy] = useState(false)
   const [visualImportMessage, setVisualImportMessage] = useState('')
   const [visualImportError, setVisualImportError] = useState('')
@@ -185,6 +188,7 @@ export const OperatorStudioView: React.FC = () => {
   // Global Booth Keyboard Shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
+      if (showAudioOverlay) { if (e.key === 'Escape') { e.preventDefault(); setShowAudioOverlay(false) }; return }
       if (showSharedLibrary || showMediaStorage || showShortcutEditor || showDocumentImport || visualImportBusy) return
       if (showTextPopover || showThemePopover) {
         if (e.key === 'Escape') {
@@ -230,6 +234,7 @@ export const OperatorStudioView: React.FC = () => {
     showMediaStorage,
     showShortcutEditor,
     showDocumentImport,
+    showAudioOverlay,
     visualImportBusy,
     selectedDocumentId,
     shortcutBindings,
@@ -581,6 +586,15 @@ export const OperatorStudioView: React.FC = () => {
       {/* =====================================================================
           MAIN WORKSPACE ROUTING: Edit | Reflow | Show + Bible + Right Preview
          ===================================================================== */}
+      {(audioPlayback.activePadKey || audioPlayback.playingTrackId !== null) && <div role="status" aria-label="Now playing audio" className="flex items-center gap-3 px-4 py-1.5 border-b border-[#343741] bg-[#1d2a27] text-xs text-emerald-200 shrink-0">
+        <Music2 size={14} className="shrink-0" />
+        <span className="flex-1 truncate">Now playing: {[
+          audioPlayback.activePadKey ? audioPlayback.padSoundName + ' · ' + audioPlayback.activePadKey : '',
+          audioPlayback.playingTrackId !== null ? audioPlayback.playingTrackTitle : ''
+        ].filter(Boolean).join(' + ')}</span>
+        <button onClick={() => setShowAudioOverlay(true)} className="text-emerald-300 hover:text-white">Audio controls</button>
+        <button onClick={audioPlayback.fadeOutAll} className="px-2 py-1 rounded bg-[#38413b] text-amber-200 hover:bg-[#4a514b]">Fade out audio</button>
+      </div>}
       {songActionError && <p role="alert" className="px-4 py-2 text-xs text-red-300">{songActionError}</p>}
       {centerMode === 'edit' ? (
         <SongEditorView
@@ -1294,7 +1308,7 @@ export const OperatorStudioView: React.FC = () => {
             <div className="studio-show-controls flex-1 flex min-h-0">
               <div className="flex-1 min-w-0 overflow-y-auto p-3">
                 {activeShowControl === 'audio' && (
-                  <AudioBinDrawer
+                  <AudioBinDrawer playback={audioPlayback}
                     tracks={audioTracks}
                     onImportAudio={importAudioTracks}
                     onDeleteAudio={deleteAudioTrack}
@@ -1562,6 +1576,12 @@ export const OperatorStudioView: React.FC = () => {
       )}
 
       {/* Modals */}
+      {showAudioOverlay && <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4 app-no-drag">
+        <section role="dialog" aria-modal="true" aria-label="Audio controls" className="w-[420px] max-w-full max-h-[88vh] bg-[#232529] rounded-xl border border-[#454852] flex flex-col overflow-hidden">
+          <header className="flex justify-between items-center px-4 py-3 border-b border-[#3b3e47] text-sm text-white"><span>Audio controls</span><button aria-label="Close audio controls" onClick={() => setShowAudioOverlay(false)} className="studio-icon-button"><X size={16}/></button></header>
+          <div className="p-4 overflow-y-auto"><AudioBinDrawer playback={audioPlayback} tracks={audioTracks} onImportAudio={importAudioTracks} onDeleteAudio={deleteAudioTrack}/></div>
+        </section>
+      </div>}
       {showSearchModal && (
         <QuickSearchModal
           songs={songs}
