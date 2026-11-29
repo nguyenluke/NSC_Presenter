@@ -91,6 +91,12 @@ export class DisplayRouter {
       }
 
       const matchedDisplay = allDisplays.find((d) => d.id === profile.assignedDisplayId)
+      // Preserve a missing assignment rather than projecting onto a different monitor.
+      if (profile.assignedDisplayId !== null && !matchedDisplay) {
+        if (existing && !existing.isDestroyed()) existing.close()
+        this.outputWindows.delete(profile.id)
+        return
+      }
       const fallbackExternal = allDisplays.find((d) => d.id !== primaryDisplay.id)
       const targetDisplay = matchedDisplay || fallbackExternal || primaryDisplay
 

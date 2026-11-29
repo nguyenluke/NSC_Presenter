@@ -24,7 +24,7 @@ export const TextStyleControls: React.FC<{ value?: TextStyle; secondary: boolean
       <button aria-label={`${prefix} italic`} aria-pressed={value?.italic ?? secondary}
         onClick={() => update({ italic: !(value?.italic ?? secondary) })} className="studio-field studio-style-button flex-1 italic">Italic</button>
     </div>
-    {([['stretch','Width / stretch',70,140,100,'%'],['tracking','Letter spacing',-3,12,0,'px']] as const).map(([key,label,min,max,fallback,unit]) =>
+    {([['stretch','Width / stretch',70,140,100,'%'],['verticalStretch','Height / vertical stretch',70,160,100,'%'],['tracking','Letter spacing',-3,12,0,'px']] as const).map(([key,label,min,max,fallback,unit]) =>
       <label key={key} className="block text-[10px] text-zinc-400"><span className="flex justify-between"><span>{label}</span><span>{value?.[key] ?? fallback}{unit}</span></span>
         <input aria-label={`${prefix} ${label}`} type="range" className="w-full accent-blue-500" min={min} max={max} step={1} value={value?.[key] ?? fallback}
           onChange={event => update({ [key]: Number(event.target.value) })} />

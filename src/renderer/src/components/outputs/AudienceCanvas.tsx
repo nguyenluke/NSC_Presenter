@@ -138,9 +138,8 @@ export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profi
               <p
                 className="font-bold tracking-tight whitespace-pre-line leading-[1.24]"
                 style={{
-                  fontSize: `${profile.primaryFontSize}px`,
                   color: profile.primaryColor,
-                  ...textStyle(profile.primaryTextStyle, false),
+                  ...textStyle(profile.primaryTextStyle, false, profile.primaryFontSize),
                   textShadow:
                     '0 4px 22px rgba(0,0,0,0.92), 0 2px 6px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,1)'
                 }}
@@ -153,9 +152,8 @@ export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profi
               <p
                 className="font-medium italic tracking-wide whitespace-pre-line leading-[1.28]"
                 style={{
-                  fontSize: `${profile.secondaryFontSize}px`,
                   color: profile.secondaryColor,
-                  ...textStyle(profile.secondaryTextStyle, true),
+                  ...textStyle(profile.secondaryTextStyle, true, profile.secondaryFontSize),
                   textShadow:
                     '0 4px 18px rgba(0,0,0,0.92), 0 2px 5px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,1)'
                 }}

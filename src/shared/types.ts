@@ -105,6 +105,7 @@ export interface TextStyle {
   bold?: boolean
   italic?: boolean
   stretch?: number
+  verticalStretch?: number
   tracking?: number
 }
 

@@ -148,3 +148,8 @@
   .studio-sidebar { width: 208px; }
   .studio-inspector { width: 306px; }
 }
+
+.studio-text-window { width: min(1180px, 96vw); height: min(720px, 92vh); }
+.window-caption-button { width: 42px; height: 32px; display: flex; align-items: center; justify-content: center; border-radius: 0; color: #c5c6cc; }
+.window-caption-button:hover { background: #42454c; color: white; }
+.window-caption-button.close:hover { background: #c42b1c; }

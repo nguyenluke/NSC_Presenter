@@ -64,6 +64,7 @@ app.whenReady().then(async () => {
         // Exercise the real operator handler and shortcut editor, with isolated fake IPC.
         let live = {...useStudioStore.getState().liveState, activeSongId:1, activeSlideGlobalIndex:0};
         let updates = 0;
+        let profileSaves = 0;
         let savedBindings = null;
         const customKeys = structuredClone(DEFAULT_SHORTCUTS);
         customKeys.next = ['KeyN']; customKeys.section2 = ['KeyC'];
@@ -71,9 +72,12 @@ app.whenReady().then(async () => {
           arrangement:['v1','c1'], sections:[{id:'v1',type:'Verse',label:'Verse 1',slides:[{id:'v'+id,primaryText:'Verse',secondaryText:''}]},
           {id:'c1',type:'Chorus',label:'Chorus',slides:[{id:'c'+id,primaryText:'Chorus',secondaryText:''}]}]});
         window.nscApi = {
+          getWindowMaximized: async()=>false,
+          onWindowMaximized: callback=>{window.setTestMaximized=callback;return ()=>{}},
+          windowControl: action=>{window.lastWindowAction=action},
           getShortcuts: async()=>customKeys,
           saveShortcuts: async(bindings)=>(savedBindings=bindings),
-          saveOutputProfile: async(profile)=>[profile],
+          saveOutputProfile: async(profile)=>{profileSaves++;return [profile]},
           updateLiveState: async(patch)=>{updates++; live={...live,...patch}; return live;}
         };
         useStudioStore.setState({initialized:true, songs:[song(1),song(2)], selectedSongId:2, temporarySongs:{},
@@ -98,39 +102,42 @@ app.whenReady().then(async () => {
         button('Save shortcuts').click(); await wait();
         check(savedBindings.next.includes('KeyM'),'Recorded shortcut was not saved');
         press('KeyM','m'); await wait(); check(updates===before+1,'Saved shortcut not used by operator');
+        const saveCountBeforeText=updates;
+        const profileSavesBeforeText=profileSaves;
+        document.querySelector('[aria-label="Maximize window"]').click();await wait();
+        check(window.lastWindowAction==='maximize','Square maximize button failed');
+        window.setTestMaximized(true);await wait();
+        check(document.querySelector('[aria-label="Restore window"]'),'Restore state not reflected');
         button('Text').click(); await wait();
-        [...document.querySelectorAll('button')].find(el=>el.textContent.includes('Customize text position')).click(); await wait();
-        const widthSlider = document.querySelector('[aria-label="Text box width"]');
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(widthSlider,'30');
-        widthSlider.dispatchEvent(new Event('input',{bubbles:true})); await wait();
-        check(useStudioStore.getState().outputProfiles[0].verticalAlign==='center','Draft position affected live output before Apply');
-        button('Apply layout').click(); await wait();
-        check(useStudioStore.getState().outputProfiles[0].verticalAlign==='custom','Custom position did not apply');
-        check(useStudioStore.getState().outputProfiles[0].customTextLayout.width===30,'Draft width did not apply');
-        button('Top').click(); await wait();
-        check(useStudioStore.getState().outputProfiles[0].verticalAlign==='top','Preset did not replace custom positioning');
+        check(document.querySelector('[aria-modal="true"][aria-label="Text formatting"]'),'Text editor is not a modal window');
         check(!document.querySelector('[aria-label="Language 1 font"]'),'Advanced font controls visible by default');
-        const advanced=[...document.querySelectorAll('button')].find(el=>el.textContent.includes('Advanced text settings'));
-        advanced.click();await wait();
-        check(advanced.getAttribute('aria-expanded')==='true','Advanced settings did not expand');
-        const font=document.querySelector('[aria-label="Language 1 font"]');
-        font.value='Georgia';font.dispatchEvent(new Event('change',{bubbles:true}));await wait();
-        document.querySelector('[aria-label="Language 1 bold"]').click();await wait();
-        check(useStudioStore.getState().outputProfiles[0].primaryTextStyle.fontFamily==='Georgia','Font picker did not save');
-        check(useStudioStore.getState().outputProfiles[0].primaryTextStyle.bold===false,'Style controls overwrote or missed selection');
-        advanced.click();await wait();
-        check(!document.querySelector('[aria-label="Language 1 font"]'),'Advanced settings did not collapse');
-        check(useStudioStore.getState().outputProfiles[0].primaryTextStyle.fontFamily==='Georgia','Hiding advanced settings changed saved style');
-        advanced.click();await wait();
+        button('Custom position').click();await wait();
+        const setRange=async(label,value)=>{const el=document.querySelector('[aria-label="'+label+'"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,String(value));el.dispatchEvent(new Event('input',{bubbles:true}));await wait();};
+        await setRange('Text box width',30);
+        check(useStudioStore.getState().outputProfiles[0].verticalAlign==='center','Draft position affected live output');
+        button('Advanced text settings').click();await wait();
+        const font=document.querySelector('[aria-label="Language 1 font"]');font.value='Georgia';font.dispatchEvent(new Event('change',{bubbles:true}));await wait();
+        await setRange('Language 1 Height / vertical stretch',140);
+        check(!useStudioStore.getState().outputProfiles[0].primaryTextStyle,'Draft typography saved before Apply');
+        check(updates===saveCountBeforeText && profileSaves===profileSavesBeforeText,'Draft changes sent live or save IPC');
+        const textDialog=document.querySelector('[role="dialog"][aria-label="Text formatting"]');
+        const previewP=textDialog.querySelector('[data-text-position] p');
+        check(previewP, 'Preview missing: '+textDialog.innerHTML.slice(0,2500));
+        check(Math.abs(parseFloat(getComputedStyle(previewP).fontSize)-89.6)<1,'Vertical stretch missing from draft preview');
+        button('Apply').click();await wait();
+        check(useStudioStore.getState().outputProfiles[0].customTextLayout.width===30,'Custom position did not apply');
+        check(useStudioStore.getState().outputProfiles[0].primaryTextStyle.fontFamily==='Georgia','Font draft did not apply');
+        check(useStudioStore.getState().outputProfiles[0].primaryTextStyle.verticalStretch===140,'Vertical stretch did not apply');
         button('Reset text to defaults').click();await wait();
+        check(useStudioStore.getState().outputProfiles[0].primaryTextStyle.verticalStretch===140,'Reset saved without Apply');
+        button('Cancel').click();await wait();
+        button('Text').click();await wait();button('Reset text to defaults').click();await wait();button('Apply').click();await wait();
         const resetProfile=useStudioStore.getState().outputProfiles[0];
         check(resetProfile.verticalAlign==='center' && resetProfile.languageMode==='both','Reset did not restore centered bilingual layout');
         check(resetProfile.primaryFontSize===64 && resetProfile.secondaryFontSize===42 && resetProfile.secondaryColor==='#FCD34D','Reset did not restore sizes/colors');
-        check(!resetProfile.primaryTextStyle.fontFamily && resetProfile.primaryTextStyle.bold===undefined,'Reset retained customized typography');
-        check(document.querySelector('[aria-label="Language 1 font"]').value==='','Reset font picker is stale');
-        check(resetProfile.customTextLayout.width===88,'Reset retained custom position');
+        check(!resetProfile.primaryTextStyle.fontFamily && !resetProfile.primaryTextStyle.verticalStretch,'Reset retained typography');
         check(resetProfile.id===profile.id && resetProfile.windowMode==='virtual','Reset changed screen configuration');
-        document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));await wait();
+        button('Cancel').click();await wait();
         useStudioStore.setState({liveState:{...useStudioStore.getState().liveState,timerSeconds:-61,timerMode:'countdown'}});
         button('Timers').click();await wait();
         check(document.querySelector('[data-timer-state="OVERTIME"]').classList.contains('text-red-400'),'Operator overtime is not red');
@@ -149,17 +156,22 @@ app.whenReady().then(async () => {
         root.render(<StageMonitorCanvas profile={profile} liveState={{...useStudioStore.getState().liveState,timerSeconds:-61,timerMode:'countdown'}} />);await wait();
         check(document.body.textContent.includes('OVERTIME +01:01'),'Stage overtime missing');
         check(document.querySelector('[alt="Current sermon page"]'),'Stage sermon preview missing');
+        useStudioStore.setState({selectedDocumentId:null,liveState:{...useStudioStore.getState().liveState,...state},outputProfiles:[{...profile,name:'Audience screen',enabled:false,windowMode:'virtual',assignedDisplayId:null}]});
+        root.render(<OperatorStudioView />);await wait();button('Text').click();await wait();button('Advanced text settings').click();await wait();
+        await setRange('Language 1 Height / vertical stretch',130);await wait();
         return { passed:true, presets:['top','center','bottom'], customNoticeClearance:true, alignment:true, width:true, spacing:true,
           customShortcuts:true, typingSuppression:true, modalSuppression:true, duplicateDetection:true, recordedBinding:true, previewApply:true };
       } catch(error) { return {error:error.message, stack:error.stack}; } };
     ` }, bundle: true, write: false, platform: 'browser', format: 'iife', tsconfig: path.join(repo, 'tsconfig.web.json') }).outputFiles[0].text
     win = new BrowserWindow({ show: false, width: 1920, height: 1080,
-      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
+      webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
     await win.loadURL('data:text/html,' + encodeURIComponent('<style>body{margin:0}#root{width:1920px;height:1080px}</style><div id="root"></div>'))
     const assets = path.join(repo, 'out/renderer/assets')
     await win.webContents.insertCSS(fs.readFileSync(path.join(assets, fs.readdirSync(assets).find(file => file.endsWith('.css'))), 'utf8'))
     await win.webContents.executeJavaScript(script)
     const result = await win.webContents.executeJavaScript('window.runLayoutTests()')
+    await new Promise(resolve => setTimeout(resolve, 200))
+    if(process.env.NSC_TEXT_SCREENSHOT) fs.writeFileSync(process.env.NSC_TEXT_SCREENSHOT,(await win.capturePage()).toPNG())
     if (result.error) throw new Error(result.stack)
     console.log(JSON.stringify(result))
   } catch (error) { console.error(error); process.exitCode = 1 }

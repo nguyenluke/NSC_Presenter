@@ -17,7 +17,8 @@ import {
   LayoutGrid,
   List,
   ListMusic,
-  Maximize2,
+  Square,
+  Copy,
   MessageSquare,
   Minus,
   Monitor,
@@ -142,6 +143,11 @@ export const OperatorStudioView: React.FC = () => {
   const [showSearchModal, setShowSearchModal] = useState(false)
   const toolbarPopoverRef = useRef<HTMLDivElement>(null)
   const [showTextPopover, setShowTextPopover] = useState(false)
+  const [windowMaximized, setWindowMaximized] = useState(false)
+  useEffect(() => {
+    void window.nscApi.getWindowMaximized().then(setWindowMaximized)
+    return window.nscApi.onWindowMaximized(setWindowMaximized)
+  }, [])
   const [showThemePopover, setShowThemePopover] = useState(false)
   const [showDisplayMatrix, setShowDisplayMatrix] = useState(false)
   const [mediaBinOpen, setMediaBinOpen] = useState(true)
@@ -166,10 +172,9 @@ export const OperatorStudioView: React.FC = () => {
   }, [initialized, bootstrap])
 
   useEffect(() => {
-    if (!showTextPopover && !showThemePopover) return
+    if (!showThemePopover) return
     const dismiss = (event: PointerEvent): void => {
       if (!toolbarPopoverRef.current?.contains(event.target as Node)) {
-        setShowTextPopover(false)
         setShowThemePopover(false)
       }
     }
@@ -321,8 +326,8 @@ export const OperatorStudioView: React.FC = () => {
     for (const profile of currentProfiles.filter((item) => item.screenType === 'audience' &&
       (target === 'all' || item.id === target))) {
       await saveOutputProfile({ ...profile, ...patch,
-        primaryTextStyle: patch.primaryTextStyle ? { ...profile.primaryTextStyle, ...patch.primaryTextStyle } : profile.primaryTextStyle,
-        secondaryTextStyle: patch.secondaryTextStyle ? { ...profile.secondaryTextStyle, ...patch.secondaryTextStyle } : profile.secondaryTextStyle })
+        primaryTextStyle: patch.primaryTextStyle ?? profile.primaryTextStyle,
+        secondaryTextStyle: patch.secondaryTextStyle ?? profile.secondaryTextStyle })
     }
   }
 
@@ -528,20 +533,20 @@ export const OperatorStudioView: React.FC = () => {
           {!isMac && (
             <div className="flex items-center border-l border-[#3c3f46] pl-2">
               <button
-                onClick={() => window.nscApi.windowControl('minimize')}
-                className="p-1.5 rounded hover:bg-[#383a40] text-zinc-400 hover:text-white"
+                aria-label="Minimize window" title="Minimize" onClick={() => window.nscApi.windowControl('minimize')}
+                className="window-caption-button"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
               <button
-                onClick={() => window.nscApi.windowControl('maximize')}
-                className="p-1.5 rounded hover:bg-[#383a40] text-zinc-400 hover:text-white"
+                aria-label={windowMaximized ? 'Restore window' : 'Maximize window'} title={windowMaximized ? 'Restore' : 'Maximize'} onClick={() => window.nscApi.windowControl('maximize')}
+                className="window-caption-button"
               >
-                <Maximize2 className="w-3.5 h-3.5" />
+                {windowMaximized ? <Copy className="w-3 h-3" /> : <Square className="w-3 h-3" />}
               </button>
               <button
-                onClick={() => window.nscApi.windowControl('close')}
-                className="p-1.5 rounded hover:bg-red-600 text-zinc-400 hover:text-white"
+                aria-label="Close window" title="Close" onClick={() => window.nscApi.windowControl('close')}
+                className="window-caption-button close"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
