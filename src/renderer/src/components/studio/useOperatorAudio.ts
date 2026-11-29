@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AudioTrack } from '@shared/types'
 import { PAD_KEYS } from './padKeys'
-import { PAD_SOUNDS, WorshipPadEngine } from './worshipPads'
+import { PAD_SOUNDS, PAD_FADE_OUT_SECONDS, REVERB_SECONDS, WorshipPadEngine } from './worshipPads'
 
 /** Playback belongs to the operator session, independent of menus and drawers. */
 export function useOperatorAudio() {
@@ -75,23 +75,24 @@ export function useOperatorAudio() {
     padEngineRef.current = null; audioCtxRef.current = null
     engine?.stop(); cancelTrackFade(); htmlAudioRef.current?.pause()
     // Only closing the operator session releases the audio engine.
-    if (ctx) setTimeout(() => { engine?.dispose(); void ctx.close().catch(() => {}) }, 7600)
+    if (ctx) setTimeout(() => { engine?.dispose(); void ctx.close().catch(() => {}) }, (PAD_FADE_OUT_SECONDS + REVERB_SECONDS + 0.3) * 1000)
   }, [])
 
   const fadeOutTrack = (): void => {
-    cancelTrackFade()
+    if (trackFadeRef.current) return
     const el = htmlAudioRef.current
     if (!el) return
     const startVolume = el.volume
-    let step = 0
+    const startedAt = performance.now()
     trackFadeRef.current = setInterval(() => {
-      step++
-      el.volume = Math.max(0, startVolume * (1 - step / 15))
-      if (step >= 15) {
+      const progress = Math.min(1, (performance.now() - startedAt) / (PAD_FADE_OUT_SECONDS * 1000))
+      // A cosine envelope eases into and out of the fade instead of dropping in coarse steps.
+      el.volume = Math.max(0, Math.min(1, startVolume * (1 + Math.cos(Math.PI * progress)) / 2))
+      if (progress >= 1) {
         cancelTrackFade(); el.pause()
         if (htmlAudioRef.current === el) { setPlayingTrackId(null); setPlayingTrackTitle('') }
       }
-    }, 120)
+    }, 32)
   }
 
   const playOrFadeOutTrack = (track: AudioTrack): void => {
@@ -102,7 +103,7 @@ export function useOperatorAudio() {
     audio.volume = volume
     htmlAudioRef.current = audio
     setPlayingTrackId(track.id); setPlayingTrackTitle(track.title)
-    audio.onended = () => { if (htmlAudioRef.current === audio) { setPlayingTrackId(null); setPlayingTrackTitle('') } }
+    audio.onended = () => { if (htmlAudioRef.current === audio) { cancelTrackFade(); setPlayingTrackId(null); setPlayingTrackTitle('') } }
     void audio.play().catch(() => {
       if (htmlAudioRef.current !== audio) return
       audio.pause(); setPlayingTrackId(null); setPlayingTrackTitle('')

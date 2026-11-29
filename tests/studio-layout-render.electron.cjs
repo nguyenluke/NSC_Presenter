@@ -118,7 +118,9 @@ app.whenReady().then(async () => {
         button('Timers').click();await wait();button('Edit').click();await wait();
         check(window.__audio.trackPauses===0,'Menu switch paused imported audio');
         check(document.querySelector('[aria-label="Now playing audio"]').textContent.includes('Test walk-in track'),'Track status missing');
-        button('Fade out audio').click();await new Promise(resolve=>setTimeout(resolve,1950));
+        button('Fade out audio').click();await new Promise(resolve=>setTimeout(resolve,2000));
+        check(window.__audio.trackPauses===0,'Track fade still stops too suddenly');
+        await new Promise(resolve=>setTimeout(resolve,6300));
         check(window.__audio.trackPauses===1,'Explicit track fade did not pause');
         button('Show').click();await wait();
         button('Keys').click(); await wait(); button('Customize shortcuts').click(); await wait();

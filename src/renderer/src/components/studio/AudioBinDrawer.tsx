@@ -63,7 +63,7 @@ export const AudioBinDrawer: React.FC<AudioBinDrawerProps> = ({
           )}
         </div>
         <p className="text-[10px] text-zinc-400">
-          Choose a sound and key. Changing either crossfades gently; click the playing key to fade out.
+          Choose a sound and key. Changing either crossfades gently; click the playing key for an 8-second fade-out.
         </p>
         <label className="block text-[10px] font-semibold text-zinc-400 space-y-1">
           <span>Pad sound</span>
