@@ -67,7 +67,7 @@ app.whenReady().then(async () => {
         let profileSaves = 0;
         let savedBindings = null;
         const customKeys = structuredClone(DEFAULT_SHORTCUTS);
-        customKeys.next = ['KeyN']; customKeys.section2 = ['KeyC'];
+        customKeys.next = ['KeyN', 'PageDown']; customKeys.section2 = ['KeyC'];
         const song = (id) => ({id, titlePrimary:'Song '+id, titleSecondary:'', author:'', musicalKey:'G', bpm:72, updatedAt:'',
           arrangement:['v1','c1'], sections:[{id:'v1',type:'Verse',label:'Verse 1',slides:[{id:'v'+id,primaryText:'Verse',secondaryText:''}]},
           {id:'c1',type:'Chorus',label:'Chorus',slides:[{id:'c'+id,primaryText:'Chorus',secondaryText:''}]}]});
@@ -77,6 +77,7 @@ app.whenReady().then(async () => {
           windowControl: action=>{window.lastWindowAction=action},
           getShortcuts: async()=>customKeys,
           saveShortcuts: async(bindings)=>(savedBindings=bindings),
+          onForwardedKey: callback=>{window.sendForwardedKey=callback;return ()=>{}},
           saveOutputProfile: async(profile)=>{profileSaves++;return [profile]},
           updateLiveState: async(patch)=>{updates++; live={...live,...patch}; return live;}
         };
@@ -112,6 +113,33 @@ app.whenReady().then(async () => {
         check(document.querySelector('[aria-label="Pad sound"]').value===originalSound,'Pad sound selection reset');
         document.querySelector('[aria-label="Close audio controls"]').click();await wait();button('Audio').click();await wait();
         button('Fade out audio').click();await wait();check(window.__audio.stops===1,'Global fade did not stop pad');
+        button('Chord Progression').click();await wait();
+        const beatsSelect=document.querySelector('[aria-label="Beats per chord"]');
+        beatsSelect.value='1';beatsSelect.dispatchEvent(new Event('change',{bubbles:true}));await wait();
+        const bpmSlider=document.querySelector('[aria-label="Chord progression tempo slider"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(bpmSlider,'180');
+        bpmSlider.dispatchEvent(new Event('change',{bubbles:true}));
+        bpmSlider.dispatchEvent(new Event('input',{bubbles:true}));await wait();
+        document.querySelector('[data-add-chord-key="C"]').click();
+        document.querySelector('[data-add-chord-key="G"]').click();
+        document.querySelector('[data-chord-quality="min"]').click();await wait();
+        document.querySelector('[data-add-chord-key="A"]').click();
+        document.querySelector('[data-chord-quality="maj"]').click();await wait();
+        document.querySelector('[data-add-chord-key="F"]').click();await wait();
+        check(document.querySelectorAll('[aria-label="Chord progression sequence"] [role="listitem"]').length===4,'Progression chords not added');
+        const playsBeforeProg=window.__audio.plays;
+        document.querySelector('[aria-label="Play chord progression"]').click();await wait();
+        check(window.__audio.plays===playsBeforeProg+1,'Chord progression did not start playing');
+        check(document.querySelector('[aria-label="Now playing audio"]').textContent.includes('C → G → Am → F'),'Progression missing from Now Playing');
+        check(document.querySelector('[aria-label="Now playing audio"]').textContent.includes('180 BPM'),'Tempo missing from Now Playing');
+        await new Promise(resolve=>setTimeout(resolve,450));
+        check(window.__audio.plays>=playsBeforeProg+2,'Chord progression did not advance on tempo');
+        button('Timers').click();await wait();
+        check(document.querySelector('[aria-label="Now playing audio"]').textContent.includes('C → G → Am → F'),'Progression stopped on menu switch');
+        button('Audio').click();await wait();
+        button('Fade out audio').click();await wait();
+        check(window.__audio.stops===2,'Global fade did not stop chord progression');
+        button('Single Key').click();await wait();
         useStudioStore.setState({audioTracks:[{id:80,title:'Test walk-in track',url:'nsc-media://asset/test.mp3',category:'Pre-Service Music'}]});await wait();
         document.querySelector('[data-audio-track-id="80"]').click();await wait();
         check(window.__audio.trackPlays===1,'Imported audio did not start');
@@ -134,6 +162,14 @@ app.whenReady().then(async () => {
         button('Save shortcuts').click(); await wait();
         check(savedBindings.next.includes('KeyM'),'Recorded shortcut was not saved');
         press('KeyM','m'); await wait(); check(updates===before+1,'Saved shortcut not used by operator');
+        button('Audio').click(); await wait();
+        const beforeClicker=updates;
+        press('PageDown','PageDown',document.querySelector('[aria-label="Audio volume"]')); await wait();
+        check(updates===beforeClicker+1,'Clicker PageDown blocked by range slider focus');
+        press('PageDown','PageDown',document.querySelector('[aria-label="Pad sound"]')); await wait();
+        check(updates===beforeClicker+2,'Clicker PageDown blocked by select focus');
+        window.sendForwardedKey({code:'PageDown',key:'PageDown',ctrlKey:false,altKey:false,shiftKey:false,metaKey:false}); await wait();
+        check(updates===beforeClicker+3,'Forwarded output window clicker key failed');
         const saveCountBeforeText=updates;
         const profileSavesBeforeText=profileSaves;
         document.querySelector('[aria-label="Maximize window"]').click();await wait();

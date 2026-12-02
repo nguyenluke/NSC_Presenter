@@ -17,4 +17,13 @@ test('saved outputs reopen on the same display, suspend while disconnected and r
   displays=[primary,external];router.syncOutputWindows([profile],{},null);assert.equal(windows.length,2);assert.equal(windows[1].options.x,1920);assert.equal(JSON.stringify(profile),saved);
   router.closeAllOutputs();const restarted=new DisplayRouter('preload');restarted.syncOutputWindows([JSON.parse(saved)],{},null);assert.equal(windows.length,3);assert.equal(windows[2].options.fullscreen,true);
   restarted.syncOutputWindows([{...profile,enabled:false}],{},null);assert.equal(windows[2].destroyed,true);
+  const forwarded=[];let emergencyId=null;
+  const clickerRouter=new DisplayRouter('preload',undefined,id=>{emergencyId=id},input=>forwarded.push(input));
+  clickerRouter.syncOutputWindows([profile],{},null);
+  const outWin=windows[windows.length-1];
+  outWin.webContents.emit('before-input-event',{},{type:'keyDown',code:'PageDown',key:'PageDown',isAutoRepeat:false,control:false,alt:false,shift:false,meta:false});
+  outWin.webContents.emit('before-input-event',{},{type:'keyDown',code:'PageDown',key:'PageDown',isAutoRepeat:true,control:false,alt:false,shift:false,meta:false});
+  assert.equal(forwarded.length,1);assert.equal(forwarded[0].code,'PageDown');
+  outWin.webContents.emit('before-input-event',{},{type:'keyDown',code:'Escape',key:'Escape',isAutoRepeat:false});
+  assert.equal(emergencyId,'audience');assert.equal(outWin.destroyed,true);
 });

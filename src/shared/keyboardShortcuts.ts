@@ -7,23 +7,34 @@ export const SHORTCUT_ACTIONS: ReadonlyArray<readonly [string, string]> = [
 export type ShortcutBindings = Record<string, string[]>
 
 export const DEFAULT_SHORTCUTS: ShortcutBindings = {
-  search: ['Control+KeyF', 'Meta+KeyF'], next: ['Space', 'ArrowRight', 'ArrowDown'],
-  previous: ['ArrowLeft', 'ArrowUp'], clearText: ['Escape', 'F1'], clearMedia: ['F2'],
+  search: ['Control+KeyF', 'Meta+KeyF'], next: ['Space', 'ArrowRight', 'ArrowDown', 'PageDown'],
+  previous: ['ArrowLeft', 'ArrowUp', 'PageUp'], clearText: ['Escape', 'F1'], clearMedia: ['F2'],
   logo: ['F3'], blackout: ['F4'],
   ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`section${i + 1}`, [`Digit${i + 1}`]]))
 }
 
-interface KeyInput { code: string; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }
+export interface KeyInput { code: string; key?: string; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }
+
+const FALLBACK_KEY_CODES: Record<string, string> = {
+  PageDown: 'PageDown', Next: 'PageDown',
+  PageUp: 'PageUp', Prior: 'PageUp',
+  ArrowRight: 'ArrowRight', ArrowLeft: 'ArrowLeft',
+  ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown',
+  ' ': 'Space', Spacebar: 'Space', Escape: 'Escape'
+}
+
 export function shortcutFromEvent(event: KeyInput): string {
-  if (/^(Control|Shift|Alt|Meta)(Left|Right)$/.test(event.code)) return ''
+  const code = event.code || (event.key ? FALLBACK_KEY_CODES[event.key] ?? '' : '')
+  if (!code || /^(Control|Shift|Alt|Meta)(Left|Right)$/.test(code)) return ''
   return [event.ctrlKey && 'Control', event.altKey && 'Alt', event.shiftKey && 'Shift',
-    event.metaKey && 'Meta', event.code].filter(Boolean).join('+')
+    event.metaKey && 'Meta', code].filter(Boolean).join('+')
 }
 
 export function shortcutLabel(binding: string): string {
   return binding.split('+').map((part) => {
     const names: Record<string, string> = { Control: 'Ctrl', Meta: 'Cmd', Space: 'Space',
-      ArrowRight: '→', ArrowLeft: '←', ArrowUp: '↑', ArrowDown: '↓', Escape: 'Esc' }
+      ArrowRight: '→', ArrowLeft: '←', ArrowUp: '↑', ArrowDown: '↓', Escape: 'Esc',
+      PageDown: 'PgDn', PageUp: 'PgUp' }
     return names[part] ?? part.replace(/^Key/, '').replace(/^Digit/, '').replace(/^Numpad/, 'Num ')
   }).join(' + ')
 }

@@ -422,6 +422,11 @@ app.whenReady().then(async () => {
         const updated = db.saveOutputProfile({ ...existing, enabled: false })
         displayRouter.broadcast(liveState, updated, operatorWindow)
       }
+    },
+    (input) => {
+      if (operatorWindow && !operatorWindow.isDestroyed()) {
+        operatorWindow.webContents.send('nsc:forwarded-key', input)
+      }
     }
   )
   displayRouter.attachHotplugListeners()

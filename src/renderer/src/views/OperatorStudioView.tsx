@@ -185,8 +185,28 @@ export const OperatorStudioView: React.FC = () => {
     return () => document.removeEventListener('pointerdown', dismiss)
   }, [showTextPopover, showThemePopover])
 
-  // Global Booth Keyboard Shortcuts
+  // Global Booth Keyboard Shortcuts & Clicker Navigation
   useEffect(() => {
+    const runShortcut = (input: Parameters<typeof findShortcutAction>[1], preventDefault?: () => void): void => {
+      const action = findShortcutAction(shortcutBindings, input)
+      if (!action) return
+      if (action === 'search') { preventDefault?.(); setShowSearchModal(true); return }
+      if (centerMode !== 'show' && centerMode !== 'bible') return
+      preventDefault?.()
+      if (action === 'next') void stepSlide(1)
+      else if (action === 'previous') void stepSlide(-1)
+      else if (action === 'clearText') void updateLiveFlags({ clearText: true, foregroundMedia: null })
+      else if (action === 'clearMedia') void updateLiveFlags({ clearBackground: true, foregroundMedia: null })
+      else if (action === 'logo') void updateLiveFlags({ showLogo: !liveState.showLogo, blackout: false })
+      else if (action === 'blackout') void updateLiveFlags({ blackout: !liveState.blackout })
+      else if (action.startsWith('section') && !selectedDocumentId) void jumpToSectionNumber(Number(action.slice(7)))
+    }
+
+    const isModalPaused = (): boolean =>
+      showAudioOverlay || showSharedLibrary || showMediaStorage || showShortcutEditor ||
+      showDocumentImport || visualImportBusy || showDisplayMatrix || showSearchModal ||
+      showTextPopover || showThemePopover
+
     const onKeyDown = (e: KeyboardEvent): void => {
       if (showAudioOverlay) { if (e.key === 'Escape') { e.preventDefault(); setShowAudioOverlay(false) }; return }
       if (showSharedLibrary || showMediaStorage || showShortcutEditor || showDocumentImport || visualImportBusy) return
@@ -199,34 +219,39 @@ export const OperatorStudioView: React.FC = () => {
         return
       }
       const target = e.target as HTMLElement | null
+      const isTextEntryInput =
+        target instanceof HTMLInputElement &&
+        !['range', 'checkbox', 'radio', 'button', 'color', 'file'].includes(target.type)
+      const isClickerPageKey =
+        e.code === 'PageDown' || e.code === 'PageUp' ||
+        e.key === 'PageDown' || e.key === 'PageUp' || e.key === 'Next' || e.key === 'Prior'
       if (
         e.repeat || e.isComposing || e.getModifierState('AltGraph') ||
         showDisplayMatrix ||
         showSearchModal ||
         (target &&
-          (target.tagName === 'INPUT' ||
+          (isTextEntryInput ||
             target.tagName === 'TEXTAREA' ||
-            target.tagName === 'SELECT' || target.isContentEditable || target.closest('[role="dialog"]')))
+            (target.tagName === 'SELECT' && !isClickerPageKey) ||
+            target.isContentEditable ||
+            target.closest('[role="dialog"]')))
       ) {
         return
       }
 
-      const action = findShortcutAction(shortcutBindings, e)
-      if (!action) return
-      if (action === 'search') { e.preventDefault(); setShowSearchModal(true); return }
-      if (centerMode !== 'show' && centerMode !== 'bible') return
-      e.preventDefault()
-      if (action === 'next') void stepSlide(1)
-      else if (action === 'previous') void stepSlide(-1)
-      else if (action === 'clearText') void updateLiveFlags({ clearText: true, foregroundMedia: null })
-      else if (action === 'clearMedia') void updateLiveFlags({ clearBackground: true, foregroundMedia: null })
-      else if (action === 'logo') void updateLiveFlags({ showLogo: !liveState.showLogo, blackout: false })
-      else if (action === 'blackout') void updateLiveFlags({ blackout: !liveState.blackout })
-      else if (action.startsWith('section') && !selectedDocumentId) void jumpToSectionNumber(Number(action.slice(7)))
+      runShortcut(e, () => e.preventDefault())
     }
 
+    const unsubscribeForwarded = window.nscApi.onForwardedKey?.((input) => {
+      if (isModalPaused()) return
+      runShortcut(input)
+    })
+
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      unsubscribeForwarded?.()
+    }
   }, [
     centerMode,
     showDisplayMatrix,
@@ -586,10 +611,10 @@ export const OperatorStudioView: React.FC = () => {
       {/* =====================================================================
           MAIN WORKSPACE ROUTING: Edit | Reflow | Show + Bible + Right Preview
          ===================================================================== */}
-      {(audioPlayback.activePadKey || audioPlayback.playingTrackId !== null) && <div role="status" aria-label="Now playing audio" className="flex items-center gap-3 px-4 py-1.5 border-b border-[#343741] bg-[#1d2a27] text-xs text-emerald-200 shrink-0">
+      {(audioPlayback.activePadLabel || audioPlayback.playingTrackId !== null) && <div role="status" aria-label="Now playing audio" className="flex items-center gap-3 px-4 py-1.5 border-b border-[#343741] bg-[#1d2a27] text-xs text-emerald-200 shrink-0">
         <Music2 size={14} className="shrink-0" />
         <span className="flex-1 truncate">Now playing: {[
-          audioPlayback.activePadKey ? audioPlayback.padSoundName + ' · ' + audioPlayback.activePadKey : '',
+          audioPlayback.activePadLabel ? audioPlayback.padSoundName + ' · ' + audioPlayback.activePadLabel : '',
           audioPlayback.playingTrackId !== null ? audioPlayback.playingTrackTitle : ''
         ].filter(Boolean).join(' + ')}</span>
         <button onClick={() => setShowAudioOverlay(true)} className="text-emerald-300 hover:text-white">Audio controls</button>

@@ -1,6 +1,7 @@
 import path from 'path'
 import { BrowserWindow, screen } from 'electron'
 import { DisplayInfo, LivePresentationState, OutputProfile } from '@shared/types'
+import { KeyInput } from '../shared/keyboardShortcuts'
 import { getAppIconPath } from './appIcon'
 
 /**
@@ -17,15 +18,18 @@ export class DisplayRouter {
   private preloadPath: string
   private onDisplaysChanged?: (displays: DisplayInfo[]) => void
   private onEmergencyDisableProfile?: (profileId: string) => void
+  private onOutputKeyDown?: (input: KeyInput) => void
 
   constructor(
     preloadPath: string,
     onDisplaysChanged?: (displays: DisplayInfo[]) => void,
-    onEmergencyDisableProfile?: (profileId: string) => void
+    onEmergencyDisableProfile?: (profileId: string) => void,
+    onOutputKeyDown?: (input: KeyInput) => void
   ) {
     this.preloadPath = preloadPath
     this.onDisplaysChanged = onDisplaysChanged
     this.onEmergencyDisableProfile = onEmergencyDisableProfile
+    this.onOutputKeyDown = onOutputKeyDown
   }
 
   public attachHotplugListeners(): void {
@@ -131,11 +135,23 @@ export class DisplayRouter {
 
         // Real-life emergency escape: if an output window ever covers your desk monitor, press ESC to close it!
         win.webContents.on('before-input-event', (_event, input) => {
-          if (input.type === 'keyDown' && input.key === 'Escape') {
+          if (input.type !== 'keyDown') return
+          if (input.key === 'Escape') {
             win.close()
             if (this.onEmergencyDisableProfile) {
               this.onEmergencyDisableProfile(profile.id)
             }
+            return
+          }
+          if (!input.isAutoRepeat && this.onOutputKeyDown) {
+            this.onOutputKeyDown({
+              code: input.code || '',
+              key: input.key || '',
+              ctrlKey: Boolean(input.control),
+              altKey: Boolean(input.alt),
+              shiftKey: Boolean(input.shift),
+              metaKey: Boolean(input.meta)
+            })
           }
         })
 

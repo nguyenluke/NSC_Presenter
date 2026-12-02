@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { LibraryConfig, SongSyncStatus, SongSyncResult } from '../shared/songSync'
-import { ShortcutBindings } from '../shared/keyboardShortcuts'
+import { KeyInput, ShortcutBindings } from '../shared/keyboardShortcuts'
 import { DocumentImportProgress } from '../shared/documents'
 import {
   AudioCategory,
@@ -30,6 +30,11 @@ const nscApi = {
   },
   getShortcuts: (): Promise<ShortcutBindings> => ipcRenderer.invoke('nsc:get-shortcuts'),
   saveShortcuts: (bindings: ShortcutBindings): Promise<ShortcutBindings> => ipcRenderer.invoke('nsc:save-shortcuts', bindings),
+  onForwardedKey: (callback: (input: KeyInput) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, input: KeyInput): void => callback(input)
+    ipcRenderer.on('nsc:forwarded-key', handler)
+    return () => ipcRenderer.removeListener('nsc:forwarded-key', handler)
+  },
   mediaStorageStatus: (): Promise<MediaStorageStatus> => ipcRenderer.invoke('nsc:media-storage-status'),
   chooseMediaFolder: (): Promise<(MediaStorageStatus & { copied: number }) | null> => ipcRenderer.invoke('nsc:choose-media-folder'),
   libraryStatus: (): Promise<SongSyncStatus> => ipcRenderer.invoke('nsc:library-status'),

@@ -7,7 +7,7 @@ const ts = require('typescript')
 require.extensions['.ts'] = (module, filename) => module._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }
 }).outputText, filename)
-const { DEFAULT_SHORTCUTS, validateShortcuts, findShortcutAction } = require('../src/shared/keyboardShortcuts.ts')
+const { DEFAULT_SHORTCUTS, validateShortcuts, findShortcutAction, shortcutLabel } = require('../src/shared/keyboardShortcuts.ts')
 const { KeyboardSettings } = require('../src/main/keyboardSettings.ts')
 const { normalizeTextLayout, customTextGeometry } = require('../src/shared/textLayout.ts')
 const { PresenterDatabase } = require('../src/main/database.ts')
@@ -60,6 +60,32 @@ test('keyboard settings survive restart and invalid saves preserve previous conf
   custom.previous = ['KeyN']
   assert.throws(() => settings.save(custom), /assigned more than once/)
   assert.deepEqual(new KeyboardSettings(dir).read().previous, DEFAULT_SHORTCUTS.previous)
+})
+
+test('clicker PageDown/PageUp defaults, fallback key codes, and legacy shortcut migration work cleanly', t => {
+  const defaults = validateShortcuts(DEFAULT_SHORTCUTS)
+  assert.equal(findShortcutAction(defaults, key('PageDown')), 'next')
+  assert.equal(findShortcutAction(defaults, key('PageUp')), 'previous')
+  assert.equal(findShortcutAction(defaults, { code: '', key: 'PageDown', ctrlKey: false, altKey: false, metaKey: false, shiftKey: false }), 'next')
+  assert.equal(findShortcutAction(defaults, { code: '', key: 'Prior', ctrlKey: false, altKey: false, metaKey: false, shiftKey: false }), 'previous')
+  assert.equal(shortcutLabel('PageDown'), 'PgDn')
+  assert.equal(shortcutLabel('PageUp'), 'PgUp')
+
+  const dir = folder(t)
+  const legacy = {
+    ...structuredClone(DEFAULT_SHORTCUTS),
+    next: ['Space', 'ArrowRight', 'ArrowDown'],
+    previous: ['ArrowLeft', 'ArrowUp']
+  }
+  fs.writeFileSync(path.join(dir, 'keyboard-shortcuts.json'), JSON.stringify(legacy, null, 2))
+  const migrated = new KeyboardSettings(dir).read()
+  assert.ok(migrated.next.includes('PageDown'))
+  assert.ok(migrated.previous.includes('PageUp'))
+
+  // Subsequent user removal after v2 migration must be respected.
+  migrated.next = migrated.next.filter((item) => item !== 'PageDown')
+  new KeyboardSettings(dir).save(migrated)
+  assert.equal(new KeyboardSettings(dir).read().next.includes('PageDown'), false)
 })
 
 test('section numbering matches visible valid arrangement entries, including repeats', () => {
