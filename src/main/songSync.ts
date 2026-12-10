@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { PresenterDatabase } from './database'
 import {
-  LibraryConfig, SharedSong, SongSyncResult, SongSyncStatus, UUID_PATTERN, validateSharedSong, validateSongPayload
+  LibraryConfig, PendingChangeSummary, SharedSong, SongSyncResult, SongSyncStatus, UUID_PATTERN, validateSharedSong, validateSongPayload
 } from '../shared/songSync'
 
 interface Session {
@@ -45,8 +45,16 @@ export class SongLibrarySync {
   }
 
   public status(): SongSyncStatus {
+    const pendingSongs = this.db.getPendingSongs()
+    const pendingChanges: PendingChangeSummary[] = pendingSongs.map((song) => ({
+      sharedId: song.sharedId,
+      title: song.payload.titleSecondary
+        ? `${song.payload.titlePrimary} (${song.payload.titleSecondary})`
+        : song.payload.titlePrimary,
+      action: song.deleted ? 'deleted' : song.revision === 0 ? 'added' : 'edited'
+    }))
     return { config: this.config, email: this.session?.user.email ?? null,
-      pending: this.db.getPendingSongs().length, busy: this.busy }
+      pending: pendingSongs.length, pendingChanges, busy: this.busy }
   }
 
   private async exclusive<T>(action: () => Promise<T>): Promise<T> {
@@ -193,6 +201,19 @@ export class SongLibrarySync {
       if (remote.revision !== revision) throw new Error('The shared song changed again. Synchronize to review its latest version.')
       if (choice === 'local') this.db.keepLocalSong(sharedId, remote.revision)
       else this.db.applySharedSong(remote, true)
+    })
+  }
+
+  public resetLocalChanges(): Promise<number> {
+    return this.exclusive(async () => {
+      if (!this.config || !this.session) throw new Error('Configure the library and sign in first.')
+      const membership = await this.call(`/rest/v1/nsc_libraries?select=id&id=eq.${this.config.libraryId}&limit=1`)
+      if (!Array.isArray(membership) || membership.length !== 1 || membership[0].id !== this.config.libraryId) {
+        throw new Error('Library access not found. Check the library ID and add your account as a member in Supabase.')
+      }
+      this.db.bindSharedLibrary(`${this.config.url}/${this.config.libraryId}`)
+      const songs = await this.readSongs()
+      return this.db.resetPendingLocalSongs(songs)
     })
   }
 }

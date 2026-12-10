@@ -196,6 +196,11 @@ function registerIpcHandlers(): void {
     const result = await songLibrary.synchronize()
     return { ...libraryPayload(), result }
   })
+  ipcMain.handle('nsc:library-reset', async (event) => {
+    requireOperator(event)
+    const discarded = await songLibrary.resetLocalChanges()
+    return { ...libraryPayload(), discarded }
+  })
   ipcMain.handle('nsc:library-resolve', async (event, sharedId: string, choice: 'local' | 'shared', revision: number) => {
     requireOperator(event)
     await songLibrary.resolve(sharedId, choice, revision)

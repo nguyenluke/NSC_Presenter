@@ -566,6 +566,55 @@ export class PresenterDatabase {
     this.persist()
   }
 
+  public resetPendingLocalSongs(remoteSongs: SharedSong[]): number {
+    for (const remote of remoteSongs) validateSharedSong(remote)
+    const pending = this.getPendingSongs()
+    if (pending.length === 0) return 0
+
+    const remoteIds = new Set(remoteSongs.map((remote) => remote.id))
+    let changed = 0
+
+    this.db.run('BEGIN')
+    try {
+      for (const item of pending) {
+        if (remoteIds.has(item.sharedId)) continue
+        const stmt = this.db.prepare('SELECT local_id FROM song_sync WHERE shared_id = ?')
+        let localId: number | null = null
+        try {
+          stmt.bind([item.sharedId])
+          if (stmt.step()) {
+            const row = stmt.getAsObject()
+            localId = row.local_id == null ? null : Number(row.local_id)
+          }
+        } finally { stmt.free() }
+        if (localId !== null) {
+          this.db.run('DELETE FROM songs WHERE id = ?', [localId])
+          this.db.run("DELETE FROM service_items WHERE item_type = 'song' AND target_id = ?", [localId])
+        }
+        this.db.run('DELETE FROM song_sync WHERE shared_id = ?', [item.sharedId])
+        changed++
+      }
+      this.db.run('COMMIT')
+    } catch (error) {
+      this.db.run('ROLLBACK')
+      throw error
+    }
+
+    for (const remote of remoteSongs) {
+      const stmt = this.db.prepare('SELECT dirty, revision, mutation_id FROM song_sync WHERE shared_id = ?')
+      let existing: Record<string, unknown> | undefined
+      try { stmt.bind([remote.id]); existing = stmt.step() ? stmt.getAsObject() : undefined }
+      finally { stmt.free() }
+      if (!existing || existing.dirty || Number(existing.revision) !== remote.revision ||
+          String(existing.mutation_id) !== remote.mutation_id) {
+        if (this.applySharedSong(remote, true)) changed++
+      }
+    }
+
+    this.persist()
+    return changed
+  }
+
   public getMediaAssets(): MediaAsset[] {
     const stmt = this.db.prepare('SELECT * FROM media_assets ORDER BY id DESC')
     const assets: MediaAsset[] = []

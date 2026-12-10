@@ -42,6 +42,7 @@ const nscApi = {
   librarySignIn: (email: string, password: string): Promise<SongSyncStatus> => ipcRenderer.invoke('nsc:library-sign-in', email, password),
   librarySignOut: (): Promise<SongSyncStatus> => ipcRenderer.invoke('nsc:library-sign-out'),
   syncLibrary: (): Promise<LibraryPayload & { result: SongSyncResult }> => ipcRenderer.invoke('nsc:library-sync'),
+  resetLocalLibrary: (): Promise<LibraryPayload & { discarded: number }> => ipcRenderer.invoke('nsc:library-reset'),
   resolveLibraryConflict: (sharedId: string, choice: 'local' | 'shared', revision: number): Promise<LibraryPayload> =>
     ipcRenderer.invoke('nsc:library-resolve', sharedId, choice, revision),
 
