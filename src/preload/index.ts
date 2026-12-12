@@ -13,6 +13,7 @@ import {
   MediaStorageStatus,
   OutputProfile,
   ServiceItem,
+  ServiceSetId,
   Song,
   SongInput
 } from '@shared/types'
@@ -62,8 +63,8 @@ const nscApi = {
   deleteSong: (id: number): Promise<{ songs: Song[]; serviceItems: ServiceItem[] }> =>
     ipcRenderer.invoke('nsc:delete-song', id),
 
-  addServiceItem: (itemType: 'song' | 'media', targetId: number): Promise<ServiceItem[]> =>
-    ipcRenderer.invoke('nsc:add-service-item', { itemType, targetId }),
+  addServiceItem: (itemType: 'song' | 'media', targetId: number, setId: ServiceSetId = 'sunday'): Promise<ServiceItem[]> =>
+    ipcRenderer.invoke('nsc:add-service-item', { itemType, targetId, setId }),
 
   removeServiceItem: (id: number): Promise<ServiceItem[]> =>
     ipcRenderer.invoke('nsc:remove-service-item', id),

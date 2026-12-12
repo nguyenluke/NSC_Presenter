@@ -14,6 +14,7 @@ const { PresenterDatabase } = require('../src/main/database.ts')
 const { songSectionEntries } = require('../src/renderer/src/store/useStudioStore.ts')
 const { tickTimer, timerDisplay } = require('../src/shared/timer.ts')
 const { textStyle } = require('../src/shared/textStyle.ts')
+const { formatLyricLines, normalizeScreenBehavior, normalizeTextEffect, normalizeBackgroundEffect, buildBackgroundFilter, defaultProfileResetPatch } = require('../src/shared/screenEffects.ts')
 const key = (code, modifiers = {}) => ({ code, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...modifiers })
 
 function folder(t) {
@@ -190,4 +191,76 @@ test('expanded typography ranges preserve subtle values, extremes and safe finit
   assert.equal(textStyle(undefined,false,64).lineHeight,undefined)
   assert.equal(normalizeTextLayout({width:10,languageGap:240}).width,10)
   assert.equal(normalizeTextLayout({width:10,languageGap:240}).languageGap,240)
+})
+
+test('per-screen line break behavior, effects, transitions, and stage next-lyrics sizes normalize and persist', async t => {
+  const fourLines = 'Line 1\nLine 2\nLine 3\nLine 4'
+  assert.equal(formatLyricLines(fourLines, true, 0), fourLines)
+  assert.equal(formatLyricLines(fourLines, true, 2, 'fit'), 'Line 1 Line 2\nLine 3 Line 4')
+  assert.equal(formatLyricLines(fourLines, true, 2, 'clip'), 'Line 1\nLine 2')
+  assert.equal(formatLyricLines(fourLines, false, 0), 'Line 1 Line 2 Line 3 Line 4')
+
+  const behavior = normalizeScreenBehavior({ preserveLineBreaks: false, maxLines: 2, transitionStyle: 'slide-up', transitionDurationMs: 650, bgTransitionDurationMs: 1200, nextPrimaryFontSize: 54, nextSecondaryFontSize: 38 })
+  assert.equal(behavior.preserveLineBreaks, false)
+  assert.equal(behavior.maxLines, 2)
+  assert.equal(behavior.transitionStyle, 'slide-up')
+  assert.equal(behavior.transitionDurationMs, 650)
+  assert.equal(behavior.bgTransitionDurationMs, 1200)
+  assert.equal(behavior.nextPrimaryFontSize, 54)
+  assert.equal(behavior.nextSecondaryFontSize, 38)
+
+  const filter = buildBackgroundFilter(normalizeBackgroundEffect({ blur: 10, brightness: 80, contrast: 110, saturation: 120 }))
+  assert.ok(filter.includes('blur(10px)') && filter.includes('brightness(80%)'))
+
+  const dir = folder(t)
+  const db = new PresenterDatabase(dir)
+  await db.init()
+  const audience = db.getOutputProfiles().find(p => p.screenType === 'audience')
+  const stage = db.getOutputProfiles().find(p => p.screenType === 'stage')
+  db.saveOutputProfile({ ...audience, id: 'led-screen', name: 'LED', preserveLineBreaks: false, maxLines: 2, transitionDurationMs: 900, textEffect: { outlineWidth: 2, glowIntensity: 8 } })
+  db.saveOutputProfile({ ...stage, nextPrimaryFontSize: 52, nextSecondaryFontSize: 36, maxLines: 2 })
+
+  const reopened = new PresenterDatabase(dir)
+  await reopened.init()
+  const led = reopened.getOutputProfiles().find(p => p.id === 'led-screen')
+  const savedStage = reopened.getOutputProfiles().find(p => p.id === stage.id)
+  assert.equal(led.preserveLineBreaks, false)
+  assert.equal(led.maxLines, 2)
+  assert.equal(led.transitionDurationMs, 900)
+  assert.equal(led.textEffect.outlineWidth, 2)
+  assert.equal(savedStage.nextPrimaryFontSize, 52)
+  assert.equal(savedStage.nextSecondaryFontSize, 36)
+
+  const resetAud = defaultProfileResetPatch('audience')
+  assert.equal(resetAud.preserveLineBreaks, true)
+  assert.equal(resetAud.maxLines, 0)
+  assert.equal(resetAud.transitionDurationMs, 300)
+  assert.equal(resetAud.textEffect.outlineWidth, 0)
+})
+
+test('three service sets isolate items, migrate legacy sunday items, and preserve per-set order across restart', async t => {
+  const dir = folder(t)
+  const db = new PresenterDatabase(dir)
+  await db.init()
+  const songs = db.getAllSongs()
+  assert.ok(songs.length >= 2)
+  const sundayInitial = db.getServiceItems().filter(i => i.setId === 'sunday')
+  assert.ok(sundayInitial.length >= 2)
+
+  db.addServiceItem('song', songs[1].id, true, 'worship_night')
+  db.addServiceItem('song', songs[0].id, true, 'worship_night')
+  db.addServiceItem('song', songs[0].id, true, 'event')
+
+  const worshipBefore = db.getServiceItems().filter(i => i.setId === 'worship_night')
+  assert.equal(worshipBefore.length, 2)
+  assert.deepEqual(worshipBefore.map(i => i.targetId), [songs[1].id, songs[0].id])
+
+  db.reorderServiceItems([worshipBefore[1].id, worshipBefore[0].id])
+
+  const reopened = new PresenterDatabase(dir)
+  await reopened.init()
+  const worshipAfter = reopened.getServiceItems().filter(i => i.setId === 'worship_night')
+  assert.deepEqual(worshipAfter.map(i => i.targetId), [songs[0].id, songs[1].id])
+  assert.equal(reopened.getServiceItems().filter(i => i.setId === 'event').length, 1)
+  assert.equal(reopened.getServiceItems().filter(i => i.setId === 'sunday').length, sundayInitial.length)
 })

@@ -1,12 +1,108 @@
-import React, { useLayoutEffect, useRef, useState } from 'react'
-import { LivePresentationState, MediaAsset, OutputProfile } from '@shared/types'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { LineOverflowMode, LivePresentationState, MediaAsset, OutputProfile, SlideCue, TextStyle } from '@shared/types'
 import { customTextGeometry, normalizeTextLayout } from '@shared/textLayout'
 import { textStyle } from '@shared/textStyle'
+import {
+  buildBackgroundFilter,
+  buildLyricBackdropStyle,
+  buildLyricTextShadow,
+  buildLyricTextStroke,
+  formatLyricLines,
+  lineClampStyle,
+  normalizeBackgroundEffect,
+  normalizeScreenBehavior
+} from '@shared/screenEffects'
 
 interface AudienceCanvasProps {
   liveState: LivePresentationState
   profile: OutputProfile
   staticMedia?: boolean
+}
+
+interface FittedLyricParagraphProps {
+  text: string
+  className: string
+  color: string
+  baseFontSize: number
+  customStyle?: TextStyle
+  secondary: boolean
+  maxLines: number
+  lineOverflowMode: LineOverflowMode
+  balanceLines: boolean
+  boxWidthKey: string
+  strokeStyle: React.CSSProperties
+  textShadow: string
+}
+
+const FittedLyricParagraph: React.FC<FittedLyricParagraphProps> = ({
+  text,
+  className,
+  color,
+  baseFontSize,
+  customStyle,
+  secondary,
+  maxLines,
+  lineOverflowMode,
+  balanceLines,
+  boxWidthKey,
+  strokeStyle,
+  textShadow
+}) => {
+  const ref = useRef<HTMLParagraphElement>(null)
+  const computedTextStyle = textStyle(customStyle, secondary, baseFontSize)
+  const clamp = maxLines > 0 && lineOverflowMode === 'clip' ? lineClampStyle(maxLines) : undefined
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const targetSize = parseFloat(String(computedTextStyle.fontSize || baseFontSize))
+    if (maxLines <= 0 || lineOverflowMode !== 'fit' || !text.trim() || !Number.isFinite(targetSize)) {
+      el.style.fontSize = `${targetSize}px`
+      return
+    }
+
+    const fitsAt = (px: number): boolean => {
+      el.style.fontSize = `${px}px`
+      const cs = getComputedStyle(el)
+      const lh = parseFloat(cs.lineHeight) || px * (secondary ? 1.28 : 1.24)
+      const heightOk = el.scrollHeight <= lh * (maxLines + 0.35)
+      const widthOk = maxLines > 1 || el.scrollWidth <= el.clientWidth + 1
+      return heightOk && widthOk
+    }
+
+    if (fitsAt(targetSize)) return
+
+    let low = Math.max(14, Math.round(targetSize * 0.22))
+    let high = targetSize
+    let best = low
+    for (let i = 0; i < 9; i++) {
+      const mid = (low + high) / 2
+      if (fitsAt(mid)) {
+        best = mid
+        low = mid
+      } else {
+        high = mid
+      }
+    }
+    el.style.fontSize = `${Math.floor(best * 10) / 10}px`
+  }, [text, computedTextStyle.fontSize, baseFontSize, secondary, maxLines, lineOverflowMode, balanceLines, boxWidthKey])
+
+  return (
+    <p
+      ref={ref}
+      className={className}
+      style={{
+        color,
+        ...computedTextStyle,
+        ...clamp,
+        ...strokeStyle,
+        textShadow,
+        textWrap: balanceLines ? 'balance' : undefined
+      }}
+    >
+      {text}
+    </p>
+  )
 }
 
 function MediaLayer({ asset, staticMedia = false }: { asset: MediaAsset | null; staticMedia?: boolean }): React.ReactElement | null {
@@ -15,7 +111,7 @@ function MediaLayer({ asset, staticMedia = false }: { asset: MediaAsset | null; 
   if (asset.mediaType === 'atmosphere') {
     return (
       <div
-        className="absolute inset-0 transition-all duration-500"
+        className="absolute inset-0"
         style={{ background: asset.url }}
       />
     )
@@ -31,7 +127,7 @@ function MediaLayer({ asset, staticMedia = false }: { asset: MediaAsset | null; 
         loop
         muted
         playsInline
-        className="absolute inset-0 w-full h-full transition-opacity duration-500"
+        className="absolute inset-0 w-full h-full"
         style={{ objectFit: asset.fitMode }}
       />
     )
@@ -42,10 +138,20 @@ function MediaLayer({ asset, staticMedia = false }: { asset: MediaAsset | null; 
       key={asset.url}
       src={asset.url}
       alt={asset.title}
-      className="absolute inset-0 w-full h-full transition-opacity duration-500"
+      className="absolute inset-0 w-full h-full"
       style={{ objectFit: asset.fitMode }}
     />
   )
+}
+
+function slideSignature(slide: SlideCue | null): string {
+  if (!slide) return ''
+  return `${slide.id}:${slide.globalIndex}:${slide.primaryText}:${slide.secondaryText}`
+}
+
+function assetSignature(asset: MediaAsset | null): string {
+  if (!asset) return ''
+  return `${asset.id}:${asset.mediaType}:${asset.url}`
 }
 
 export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profile, staticMedia = false }) => {
@@ -53,25 +159,13 @@ export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profi
   const [noticeBottom, setNoticeBottom] = useState(0)
   const textRef = useRef<HTMLDivElement>(null)
   const [textHeight, setTextHeight] = useState(0)
-  useLayoutEffect(() => {
-    if (profile.verticalAlign !== 'custom') return
-    const text = textRef.current
-    if (!text) return
-    const measure = (): void => setTextHeight(text.scrollHeight)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(text)
-    return () => observer.disconnect()
-  }, [liveState.currentSlide, profile])
-  useLayoutEffect(() => {
-    const notice = noticeRef.current
-    if (!notice) { setNoticeBottom(0); return }
-    const measure = (): void => setNoticeBottom(notice.offsetTop + notice.offsetHeight)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(notice)
-    return () => observer.disconnect()
-  }, [liveState.audienceMessage, liveState.blackout])
+
+  const behavior = normalizeScreenBehavior(profile)
+  const bgEffect = normalizeBackgroundEffect(profile.backgroundEffect)
+  const bgFilter = buildBackgroundFilter(bgEffect)
+  const textShadow = buildLyricTextShadow(profile.textEffect)
+  const textStroke = buildLyricTextStroke(profile.textEffect)
+  const backdropStyle = buildLyricBackdropStyle(profile.textEffect)
 
   const showBg = !liveState.clearBackground && !liveState.blackout
   const showForegroundGraphic = Boolean(liveState.foregroundMedia) && !liveState.blackout
@@ -83,86 +177,291 @@ export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profi
     !liveState.blackout
 
   const slide = liveState.currentSlide
-  const showPrimary =
-    slide && (profile.languageMode === 'both' || profile.languageMode === 'primary')
-  const showSecondary =
-    slide &&
-    Boolean(slide.secondaryText?.trim()) &&
-    (profile.languageMode === 'both' || profile.languageMode === 'secondary')
+  const currentSlideKey = slideSignature(slide)
+  const prevSlideRef = useRef<{ key: string; slide: SlideCue | null; visible: boolean }>({
+    key: currentSlideKey,
+    slide,
+    visible: showLyrics
+  })
+  const [outgoingSlide, setOutgoingSlide] = useState<{ key: string; slide: SlideCue } | null>(null)
+  const [slideTransitionToken, setSlideTransitionToken] = useState(0)
+
+  useEffect(() => {
+    const prev = prevSlideRef.current
+    const changed = prev.key !== currentSlideKey
+    prevSlideRef.current = { key: currentSlideKey, slide, visible: showLyrics }
+    if (staticMedia || !changed) return
+    const dur = behavior.transitionStyle === 'cut' ? 0 : behavior.transitionDurationMs
+    if (dur <= 0) {
+      setOutgoingSlide(null)
+      return
+    }
+    if (showLyrics && slide) {
+      setSlideTransitionToken((n) => n + 1)
+    }
+    if (prev.visible && prev.slide) {
+      setOutgoingSlide({ key: `${prev.key}-${Date.now()}`, slide: prev.slide })
+      const timer = setTimeout(() => setOutgoingSlide(null), dur)
+      return () => clearTimeout(timer)
+    }
+    setOutgoingSlide(null)
+    return undefined
+  }, [currentSlideKey, showLyrics, staticMedia, behavior.transitionStyle, behavior.transitionDurationMs, slide])
+
+  const currentBg = liveState.activeBackground
+  const currentBgKey = assetSignature(currentBg)
+  const prevBgRef = useRef<{ key: string; asset: MediaAsset | null }>({ key: currentBgKey, asset: currentBg })
+  const [outgoingBg, setOutgoingBg] = useState<MediaAsset | null>(null)
+  const [bgFadeTick, setBgFadeTick] = useState(0)
+
+  useEffect(() => {
+    const prev = prevBgRef.current
+    const changed = prev.key !== currentBgKey
+    prevBgRef.current = { key: currentBgKey, asset: currentBg }
+    if (staticMedia || !changed || behavior.bgTransitionDurationMs <= 0) {
+      setOutgoingBg(null)
+      return
+    }
+    if (prev.asset) {
+      setOutgoingBg(prev.asset)
+      setBgFadeTick((n) => n + 1)
+      const timer = setTimeout(() => setOutgoingBg(null), behavior.bgTransitionDurationMs)
+      return () => clearTimeout(timer)
+    }
+    setOutgoingBg(null)
+    return undefined
+  }, [currentBgKey, staticMedia, behavior.bgTransitionDurationMs, currentBg])
+
+  useLayoutEffect(() => {
+    if (profile.verticalAlign !== 'custom') return
+    const text = textRef.current
+    if (!text) return
+    const measure = (): void => setTextHeight(text.scrollHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(text)
+    return () => observer.disconnect()
+  }, [liveState.currentSlide, profile])
+
+  useLayoutEffect(() => {
+    const notice = noticeRef.current
+    if (!notice) { setNoticeBottom(0); return }
+    const measure = (): void => setNoticeBottom(notice.offsetTop + notice.offsetHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(notice)
+    return () => observer.disconnect()
+  }, [liveState.audienceMessage, liveState.blackout])
+
   const custom = profile.verticalAlign === 'custom'
   const layout = normalizeTextLayout(profile.customTextLayout)
   const geometry = customTextGeometry(layout, textHeight, noticeBottom)
+  const textFadeMs = staticMedia || behavior.transitionStyle === 'cut' ? 0 : behavior.transitionDurationMs
+  const bgFadeMs = staticMedia ? 0 : behavior.bgTransitionDurationMs
+  const boxWidthKey = `${profile.verticalAlign}:${layout.width}:${profile.primaryTextStyle?.stretch ?? 100}:${profile.secondaryTextStyle?.stretch ?? 100}`
+
+  const inAnimName =
+    behavior.transitionStyle === 'slide-up'
+      ? 'nscSlideInUp'
+      : behavior.transitionStyle === 'zoom'
+        ? 'nscSlideInZoom'
+        : 'nscSlideInFade'
+  const outAnimName =
+    behavior.transitionStyle === 'slide-up'
+      ? 'nscSlideOutUp'
+      : behavior.transitionStyle === 'zoom'
+        ? 'nscSlideOutZoom'
+        : 'nscSlideOutFade'
+
+  const renderSlideText = (targetSlide: SlideCue, includeRef: boolean, animStyle?: React.CSSProperties): React.ReactElement => {
+    const showPrimary = profile.languageMode === 'both' || profile.languageMode === 'primary'
+    const showSecondary =
+      Boolean(targetSlide.secondaryText?.trim()) &&
+      (profile.languageMode === 'both' || profile.languageMode === 'secondary')
+    const primaryContent = formatLyricLines(
+      targetSlide.primaryText,
+      behavior.preserveLineBreaks,
+      behavior.maxLines,
+      behavior.lineOverflowMode
+    )
+    const secondaryContent = formatLyricLines(
+      targetSlide.secondaryText,
+      behavior.preserveLineBreaks,
+      behavior.maxLines,
+      behavior.lineOverflowMode
+    )
+    const strokeStyle: React.CSSProperties = textStroke
+      ? { WebkitTextStroke: textStroke, paintOrder: 'stroke fill' }
+      : {}
+
+    const lines = (
+      <>
+        {showPrimary && (
+          <FittedLyricParagraph
+            text={primaryContent}
+            className="font-bold tracking-tight whitespace-pre-line leading-[1.24]"
+            color={profile.primaryColor}
+            baseFontSize={profile.primaryFontSize}
+            customStyle={profile.primaryTextStyle}
+            secondary={false}
+            maxLines={behavior.maxLines}
+            lineOverflowMode={behavior.lineOverflowMode}
+            balanceLines={behavior.balanceLines}
+            boxWidthKey={boxWidthKey}
+            strokeStyle={strokeStyle}
+            textShadow={textShadow}
+          />
+        )}
+
+        {showSecondary && (
+          <FittedLyricParagraph
+            text={secondaryContent}
+            className="font-medium italic tracking-wide whitespace-pre-line leading-[1.28]"
+            color={profile.secondaryColor}
+            baseFontSize={profile.secondaryFontSize}
+            customStyle={profile.secondaryTextStyle}
+            secondary={true}
+            maxLines={behavior.maxLines}
+            lineOverflowMode={behavior.lineOverflowMode}
+            balanceLines={behavior.balanceLines}
+            boxWidthKey={boxWidthKey}
+            strokeStyle={strokeStyle}
+            textShadow={textShadow}
+          />
+        )}
+      </>
+    )
+
+    if (custom) {
+      return (
+        <div
+          ref={includeRef ? textRef : undefined}
+          className="absolute flex flex-col overflow-hidden"
+          style={{
+            ...geometry,
+            ...(backdropStyle ?? {}),
+            ...(animStyle ?? {}),
+            textAlign: layout.align,
+            gap: layout.languageGap,
+            overflowWrap: 'anywhere'
+          }}
+        >
+          {lines}
+        </div>
+      )
+    }
+
+    return (
+      <div
+        ref={includeRef ? textRef : undefined}
+        className="w-full text-center space-y-7"
+        style={animStyle}
+      >
+        {backdropStyle ? (
+          <div className="mx-auto max-w-full inline-block space-y-7" style={backdropStyle}>
+            {lines}
+          </div>
+        ) : (
+          lines
+        )}
+      </div>
+    )
+  }
 
   return (
     <div className="relative w-[1920px] h-[1080px] bg-black overflow-hidden select-none">
-      {/* LAYER 1: Seamless Visual Design / Motion Loop Background */}
+      {/* LAYER 1: Seamless Visual Design / Motion Loop Background with Configurable Fade & Effects */}
       <div
-        className={`absolute inset-0 transition-opacity duration-500 ${
-          showBg ? 'opacity-100' : 'opacity-0'
-        }`}
+        className={`absolute inset-0 ${showBg ? 'opacity-100' : 'opacity-0'}`}
+        style={{
+          transitionProperty: 'opacity',
+          transitionDuration: `${bgFadeMs}ms`,
+          filter: bgFilter,
+          transform: bgEffect.blur > 0 ? 'scale(1.04)' : undefined
+        }}
       >
-        <MediaLayer staticMedia={staticMedia} asset={liveState.activeBackground} />
+        {outgoingBg && (
+          <div className="absolute inset-0">
+            <MediaLayer staticMedia={staticMedia} asset={outgoingBg} />
+          </div>
+        )}
+        <div
+          key={bgFadeTick > 0 ? `${currentBgKey}-${bgFadeTick}` : currentBgKey}
+          className="absolute inset-0"
+          style={
+            bgFadeTick > 0 && bgFadeMs > 0
+              ? { animation: `nscSlideInFade ${bgFadeMs}ms ease-in-out both` }
+              : undefined
+          }
+        >
+          <MediaLayer staticMedia={staticMedia} asset={liveState.activeBackground} />
+        </div>
       </div>
 
       {/* LAYER 2A: Readability Scrim */}
       {showBg && !showForegroundGraphic && (
         <div
-          className="absolute inset-0 transition-opacity duration-300"
-          style={{ backgroundColor: `rgba(0, 0, 0, ${profile.dimOpacity})` }}
+          className="absolute inset-0"
+          style={{
+            backgroundColor: `rgba(0, 0, 0, ${profile.dimOpacity})`,
+            transitionProperty: 'opacity, background-color',
+            transitionDuration: `${bgFadeMs}ms`
+          }}
         />
       )}
 
       {/* LAYER 2B: Standalone Sermon / Event Design Graphic */}
       <div
-        className={`absolute inset-0 bg-black transition-opacity duration-300 ${
+        className={`absolute inset-0 bg-black ${
           showForegroundGraphic ? 'opacity-100 z-20' : 'opacity-0 pointer-events-none'
         }`}
+        style={{
+          transitionProperty: 'opacity',
+          transitionDuration: `${Math.min(1000, Math.max(150, bgFadeMs))}ms`
+        }}
       >
         <MediaLayer staticMedia={staticMedia} asset={liveState.foregroundMedia} />
       </div>
 
+      {/* LAYER 3 (Outgoing Slide Crossfade) */}
+      {outgoingSlide && !staticMedia && textFadeMs > 0 && (
+        <div
+          key={outgoingSlide.key}
+          style={custom ? undefined : { paddingTop: profile.verticalAlign === 'top' ? Math.max(96, noticeBottom ? noticeBottom + 32 : 96) : undefined }}
+          className={`absolute inset-0 z-10 flex flex-col pointer-events-none ${custom ? '' : 'px-28'} ${
+            profile.verticalAlign === 'top'
+              ? 'justify-start'
+              : profile.verticalAlign === 'bottom' ? 'justify-end pb-24' : 'justify-center'
+          }`}
+        >
+          {renderSlideText(outgoingSlide.slide, false, {
+            animation: `${outAnimName} ${textFadeMs}ms ease-in-out forwards`
+          })}
+        </div>
+      )}
+
       {/* LAYER 3: Dual-Language Worship / Scripture Lyrics Compositor */}
       <div
         data-text-position={profile.verticalAlign}
-        style={custom ? undefined : { paddingTop: profile.verticalAlign === 'top' ? Math.max(96, noticeBottom ? noticeBottom + 32 : 96) : undefined }}
-        className={`absolute inset-0 z-10 flex flex-col ${custom ? '' : 'px-28'} transition-opacity duration-200 ${
+        style={{
+          ...(custom ? undefined : { paddingTop: profile.verticalAlign === 'top' ? Math.max(96, noticeBottom ? noticeBottom + 32 : 96) : undefined }),
+          transitionProperty: 'opacity',
+          transitionDuration: `${textFadeMs}ms`
+        }}
+        className={`absolute inset-0 z-10 flex flex-col ${custom ? '' : 'px-28'} ${
           profile.verticalAlign === 'top'
             ? 'justify-start'
             : profile.verticalAlign === 'bottom' ? 'justify-end pb-24' : 'justify-center'
         } ${showLyrics ? 'opacity-100' : 'opacity-0'}`}
       >
-        {slide && (
-          <div ref={textRef} className={custom ? 'absolute flex flex-col overflow-hidden' : 'w-full text-center space-y-7'}
-            style={custom ? { ...geometry, textAlign: layout.align, gap: layout.languageGap, overflowWrap: 'anywhere' } : undefined}>
-            {showPrimary && (
-              <p
-                className="font-bold tracking-tight whitespace-pre-line leading-[1.24]"
-                style={{
-                  color: profile.primaryColor,
-                  ...textStyle(profile.primaryTextStyle, false, profile.primaryFontSize),
-                  textShadow:
-                    '0 4px 22px rgba(0,0,0,0.92), 0 2px 6px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,1)'
-                }}
-              >
-                {slide.primaryText}
-              </p>
-            )}
-
-            {showSecondary && (
-              <p
-                className="font-medium italic tracking-wide whitespace-pre-line leading-[1.28]"
-                style={{
-                  color: profile.secondaryColor,
-                  ...textStyle(profile.secondaryTextStyle, true, profile.secondaryFontSize),
-                  textShadow:
-                    '0 4px 18px rgba(0,0,0,0.92), 0 2px 5px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,1)'
-                }}
-              >
-                {slide.secondaryText}
-              </p>
-            )}
-          </div>
-        )}
+        {slide &&
+          renderSlideText(
+            slide,
+            true,
+            slideTransitionToken > 0 && textFadeMs > 0 && !staticMedia
+              ? { animation: `${inAnimName} ${textFadeMs}ms ease-out both` }
+              : undefined
+          )}
       </div>
 
       {/* LAYER 3.5: ProPresenter Audience Message / Childcare Ticker Banner (Top Ribbon) */}

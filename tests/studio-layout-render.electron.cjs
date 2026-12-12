@@ -241,9 +241,67 @@ app.whenReady().then(async () => {
         root.render(<StageMonitorCanvas profile={profile} liveState={{...useStudioStore.getState().liveState,timerSeconds:-61,timerMode:'countdown'}} />);await wait();
         check(document.body.textContent.includes('OVERTIME +01:01'),'Stage overtime missing');
         check(document.querySelector('[alt="Current sermon page"]'),'Stage sermon preview missing');
+        // Verify per-screen line behavior (4 lines TV vs 2-line clip / 1+1 auto-fit LED) and Stage next-lyrics size
+        const fourLineSlide={...useStudioStore.getState().liveState,...state,currentSlide:{primaryText:'Line 1\\nLine 2\\nLine 3\\nLine 4',secondaryText:'Sub 1\\nSub 2'},nextSlide:{primaryText:'Next 1\\nNext 2',secondaryText:'Next Sub'}};
+        root.render(<AudienceCanvas profile={{...profile,preserveLineBreaks:true,maxLines:2,lineOverflowMode:'clip'}} liveState={fourLineSlide} staticMedia />);await wait();
+        const ledClamped=document.querySelector('[data-text-position] p').textContent;
+        check(ledClamped==='Line 1\\nLine 2','LED 2-line clip did not keep first 2 lines: '+ledClamped);
+        const longFourLines={...useStudioStore.getState().liveState,...state,currentSlide:{primaryText:'Con hát ca ngợi\\nDanh Chúa cả đời con\\nChính con vẫn yêu\\nthương Chúa càng hơn',secondaryText:'I could sing Your Name for all my life\\nAnd still find more to love each time'}};
+        root.render(<AudienceCanvas profile={{...profile,primaryFontSize:80,preserveLineBreaks:false,maxLines:1,lineOverflowMode:'fit',balanceLines:true}} liveState={longFourLines} staticMedia />);await wait();
+        const ledFitP=document.querySelector('[data-text-position] p');
+        check(ledFitP.textContent==='Con hát ca ngợi Danh Chúa cả đời con Chính con vẫn yêu thương Chúa càng hơn','LED auto-fit lost words: '+ledFitP.textContent);
+        const fittedPx=parseFloat(getComputedStyle(ledFitP).fontSize);
+        const fittedLh=parseFloat(getComputedStyle(ledFitP).lineHeight)||fittedPx*1.24;
+        check(fittedPx<80 && ledFitP.getBoundingClientRect().height<=fittedLh*1.4,'LED 1+1 auto-fit did not shrink to 1 line: font='+fittedPx+' h='+ledFitP.getBoundingClientRect().height+' lh='+fittedLh);
+        check(getComputedStyle(ledFitP).textWrap==='balance','Balance wrapped lines CSS missing');
+        root.render(<StageMonitorCanvas profile={{...profile,screenType:'stage',nextPrimaryFontSize:58,nextSecondaryFontSize:44}} liveState={fourLineSlide} />);await wait();
+        const nextEl=document.querySelector('[data-stage-next-primary]');
+        const nextSecEl=document.querySelector('[data-stage-next-secondary]');
+        check(nextEl && getComputedStyle(nextEl).fontSize==='58px','Stage NEXT primary font size not applied');
+        check(nextSecEl && getComputedStyle(nextSecEl).fontSize==='44px','Stage NEXT secondary font size not applied');
         useStudioStore.setState({selectedDocumentId:null,liveState:{...useStudioStore.getState().liveState,...state},outputProfiles:[{...profile,name:'Audience screen',enabled:false,windowMode:'virtual',assignedDisplayId:null}]});
-        root.render(<OperatorStudioView />);await wait();button('Text').click();await wait();button('Advanced text settings').click();await wait();
+        root.render(<OperatorStudioView />);await wait();
+        button('Text').click();await wait();
+        button('Effects & Fade').click();await wait();
+        await setRange('Text fade time',850);
+        await setRange('Background blur',8);
+        const textDialogBeforePreview=document.querySelector('[role="dialog"][aria-label="Text formatting"]');
+        const prevPreviewText=textDialogBeforePreview.querySelector('[data-text-position] p').textContent;
+        button('Preview fade').click();await wait();
+        const nextPreviewText=textDialogBeforePreview.querySelector('[data-text-position] p').textContent;
+        check(prevPreviewText!==nextPreviewText,'Preview fade button did not switch sample slides');
+        button('Apply').click();await wait();
+        check(useStudioStore.getState().outputProfiles[0].transitionDurationMs===850,'Text fade time did not apply');
+        check(useStudioStore.getState().outputProfiles[0].backgroundEffect.blur===8,'Background blur did not apply');
+        button('Reset text to defaults').click();await wait();button('Apply').click();await wait();
+        check(useStudioStore.getState().outputProfiles[0].transitionDurationMs===300,'Reset did not restore default fade time');
+        check(useStudioStore.getState().outputProfiles[0].backgroundEffect.blur===0,'Reset did not clear background blur');
+        button('Advanced text settings').click();await wait();
         await setRange('Language 1 Height / vertical stretch',130);await wait();
+        button('Cancel').click();await wait();
+        // Verify 3-set switcher (Sunday Service, Worship Night, Event) and Up/Down reordering
+        let currentItems=[
+          {id:101,setId:'sunday',itemType:'song',targetId:1,sortOrder:0},
+          {id:102,setId:'worship_night',itemType:'song',targetId:1,sortOrder:0},
+          {id:103,setId:'worship_night',itemType:'song',targetId:2,sortOrder:1}
+        ];
+        window.nscApi.addServiceItem=async(itemType,targetId,setId='sunday')=>{
+          currentItems=[...currentItems,{id:currentItems.length+200,setId,itemType,targetId,sortOrder:currentItems.length}];
+          return currentItems;
+        };
+        window.nscApi.reorderServiceItems=async(orderedIds)=>{
+          const rank=new Map(orderedIds.map((id,idx)=>[id,idx]));
+          currentItems=currentItems.map(i=>rank.has(i.id)?{...i,sortOrder:rank.get(i.id)}:i).sort((a,b)=>a.sortOrder-b.sortOrder||a.id-b.id);
+          return currentItems;
+        };
+        useStudioStore.setState({serviceItems:currentItems,activeServiceSet:'sunday'});await wait();
+        button('Worship').click();await wait();
+        check(useStudioStore.getState().activeServiceSet==='worship_night','Worship Night tab did not activate');
+        document.querySelector('[aria-label="Move Song 2 up"]').click();await wait();
+        const reorderedWorship=useStudioStore.getState().serviceItems.filter(i=>i.setId==='worship_night');
+        check(reorderedWorship[0].targetId===2 && reorderedWorship[1].targetId===1,'Move Up did not reorder Worship Night set');
+        button('Event').click();await wait();
+        check(document.body.textContent.includes('Event'),'Event set header missing');
         return { passed:true, presets:['top','center','bottom'], customNoticeClearance:true, alignment:true, width:true, spacing:true,
           customShortcuts:true, typingSuppression:true, modalSuppression:true, duplicateDetection:true, recordedBinding:true, previewApply:true };
       } catch(error) { return {error:error.message, stack:error.stack}; } };

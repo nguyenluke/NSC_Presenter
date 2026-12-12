@@ -6,12 +6,14 @@ import {
   Monitor,
   Plus,
   RefreshCw,
+  RotateCcw,
   Trash2,
   Tv,
   Upload,
   X
 } from 'lucide-react'
 import { DisplayInfo, LanguageMode, OutputProfile, ScreenType } from '@shared/types'
+import { defaultProfileResetPatch, normalizeScreenBehavior } from '@shared/screenEffects'
 
 interface DisplayMatrixModalProps {
   displays: DisplayInfo[]
@@ -497,6 +499,143 @@ export const DisplayMatrixModal: React.FC<DisplayMatrixModalProps> = ({
                       </div>
                     </>
                   )}
+
+                  {selectedProfile.screenType === 'stage' && (
+                    <div className="col-span-2">
+                      <label className="block text-xs font-bold text-zinc-300 mb-1.5">
+                        Next Lyrics Font Sizes (Language 1 / Language 2 under LIVE lyrics)
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          type="number"
+                          aria-label="Stage next Language 1 font size"
+                          min={16}
+                          max={110}
+                          value={normalizeScreenBehavior(selectedProfile).nextPrimaryFontSize}
+                          onChange={(e) =>
+                            onUpdateProfile({
+                              ...selectedProfile,
+                              nextPrimaryFontSize: Number(e.target.value)
+                            })
+                          }
+                          className="w-1/2 px-3 py-2 rounded-lg bg-[#121316] border border-[#3a3d46] text-xs font-mono text-white"
+                        />
+                        <input
+                          type="number"
+                          aria-label="Stage next Language 2 font size"
+                          min={14}
+                          max={90}
+                          value={normalizeScreenBehavior(selectedProfile).nextSecondaryFontSize}
+                          onChange={(e) =>
+                            onUpdateProfile({
+                              ...selectedProfile,
+                              nextSecondaryFontSize: Number(e.target.value)
+                            })
+                          }
+                          className="w-1/2 px-3 py-2 rounded-lg bg-[#121316] border border-[#3a3d46] text-xs font-mono text-amber-300"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-bold text-zinc-300 mb-1.5">
+                      Lyrics Line Breaks
+                    </label>
+                    <select
+                      aria-label="Screen line breaks"
+                      value={normalizeScreenBehavior(selectedProfile).preserveLineBreaks ? 'keep' : 'flow'}
+                      onChange={(e) =>
+                        onUpdateProfile({
+                          ...selectedProfile,
+                          preserveLineBreaks: e.target.value === 'keep'
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-lg bg-[#121316] border border-[#3a3d46] text-xs text-white"
+                    >
+                      <option value="keep">Keep Slide Line Breaks</option>
+                      <option value="flow">No Line Breaks (Flow Continuously)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-zinc-300 mb-1.5">
+                      Max Lines Per Language
+                    </label>
+                    <select
+                      aria-label="Screen max lines"
+                      value={normalizeScreenBehavior(selectedProfile).maxLines}
+                      onChange={(e) =>
+                        onUpdateProfile({
+                          ...selectedProfile,
+                          maxLines: Number(e.target.value)
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-lg bg-[#121316] border border-[#3a3d46] text-xs text-white"
+                    >
+                      <option value={0}>All Lines (Default)</option>
+                      {[1, 2, 3, 4, 5, 6].map((n) => (
+                        <option key={n} value={n}>
+                          {n} Line{n === 1 ? '' : 's'} per language
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-zinc-300 mb-1.5">
+                      When Lyrics Exceed Max Lines
+                    </label>
+                    <select
+                      aria-label="Line overflow mode"
+                      value={normalizeScreenBehavior(selectedProfile).lineOverflowMode}
+                      onChange={(e) =>
+                        onUpdateProfile({
+                          ...selectedProfile,
+                          lineOverflowMode: e.target.value as 'fit' | 'clip'
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-lg bg-[#121316] border border-[#3a3d46] text-xs text-white"
+                    >
+                      <option value="fit">Auto-fit Size (Keep All Words)</option>
+                      <option value="clip">Cut Extra Lines</option>
+                    </select>
+                  </div>
+
+                  <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#121316] border border-[#3a3d46] text-xs text-zinc-200 cursor-pointer self-end">
+                    <span>Balance Wrapped Lines</span>
+                    <input
+                      type="checkbox"
+                      aria-label="Balance wrapped lines on screen"
+                      checked={normalizeScreenBehavior(selectedProfile).balanceLines}
+                      onChange={(e) =>
+                        onUpdateProfile({
+                          ...selectedProfile,
+                          balanceLines: e.target.checked
+                        })
+                      }
+                      className="accent-orange-500"
+                    />
+                  </label>
+
+                  <div className="col-span-2 pt-2 border-t border-[#2d3039] flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-zinc-400">
+                      Need more fade/text/background effects? Open <b>Text</b> in the top bar and pick this screen.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateProfile({
+                          ...selectedProfile,
+                          ...defaultProfileResetPatch(selectedProfile.screenType)
+                        })
+                      }
+                      className="px-3 py-1.5 rounded-lg bg-[#2d3039] hover:bg-[#3a3e4a] text-xs font-semibold text-zinc-200 flex items-center gap-1.5 shrink-0"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Reset Screen to Defaults
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : null}

@@ -71,8 +71,17 @@ export interface AudioTrack {
   url: string
 }
 
+export type ServiceSetId = 'sunday' | 'worship_night' | 'event'
+
+export const SERVICE_SETS: ReadonlyArray<{ id: ServiceSetId; label: string }> = [
+  { id: 'sunday', label: 'Sunday Service' },
+  { id: 'worship_night', label: 'Worship Night' },
+  { id: 'event', label: 'Event' }
+]
+
 export interface ServiceItem {
   id: number
+  setId?: ServiceSetId
   itemType: 'song' | 'media'
   targetId: number
   sortOrder: number
@@ -91,6 +100,26 @@ export interface DisplayInfo {
 
 export type ScreenType = 'audience' | 'stage'
 export type LanguageMode = 'both' | 'primary' | 'secondary'
+export type SlideTransitionStyle = 'fade' | 'slide-up' | 'zoom' | 'cut'
+export type LineOverflowMode = 'fit' | 'clip'
+
+export interface TextEffectSettings {
+  shadowBlur?: number
+  shadowOpacity?: number
+  outlineWidth?: number
+  outlineColor?: string
+  glowIntensity?: number
+  glowColor?: string
+  backdropOpacity?: number
+  backdropBlur?: number
+}
+
+export interface BackgroundEffectSettings {
+  blur?: number
+  brightness?: number
+  contrast?: number
+  saturation?: number
+}
 
 export interface CustomTextLayout {
   x: number
@@ -132,6 +161,17 @@ export interface OutputProfile {
   customTextLayout?: CustomTextLayout
   primaryTextStyle?: TextStyle
   secondaryTextStyle?: TextStyle
+  preserveLineBreaks?: boolean
+  maxLines?: number
+  lineOverflowMode?: LineOverflowMode
+  balanceLines?: boolean
+  transitionStyle?: SlideTransitionStyle
+  transitionDurationMs?: number
+  bgTransitionDurationMs?: number
+  textEffect?: TextEffectSettings
+  backgroundEffect?: BackgroundEffectSettings
+  nextPrimaryFontSize?: number
+  nextSecondaryFontSize?: number
 }
 
 export interface SlideCue extends BilingualSlide {

@@ -10,6 +10,7 @@ import {
   MediaAsset,
   MediaBin,
   OutputProfile,
+  ServiceSetId,
   SongInput
 } from '@shared/types'
 import { PresenterDatabase } from './database'
@@ -248,8 +249,8 @@ function registerIpcHandlers(): void {
     }
   })
 
-  ipcMain.handle('nsc:add-service-item', (_e, payload: { itemType: 'song' | 'media'; targetId: number }) => {
-    return db.addServiceItem(payload.itemType, payload.targetId)
+  ipcMain.handle('nsc:add-service-item', (_e, payload: { itemType: 'song' | 'media'; targetId: number; setId?: ServiceSetId }) => {
+    return db.addServiceItem(payload.itemType, payload.targetId, true, payload.setId ?? 'sunday')
   })
 
   ipcMain.handle('nsc:remove-service-item', (_e, id: number) => {

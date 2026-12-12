@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { LivePresentationState, OutputProfile } from '@shared/types'
+import { formatLyricLines, lineClampStyle, normalizeScreenBehavior } from '@shared/screenEffects'
 import { timerDisplay } from '@shared/timer'
 
 interface StageMonitorCanvasProps {
@@ -48,6 +49,8 @@ export const StageMonitorCanvas: React.FC<StageMonitorCanvasProps> = ({ liveStat
 
   const showPrimary = profile.languageMode === 'both' || profile.languageMode === 'primary'
   const showSecondary = profile.languageMode === 'both' || profile.languageMode === 'secondary'
+  const behavior = normalizeScreenBehavior(profile)
+  const clamp = behavior.maxLines > 0 && behavior.lineOverflowMode === 'clip' ? lineClampStyle(behavior.maxLines) : undefined
 
   return (
     <div className="w-[1920px] h-[1080px] bg-black text-white flex flex-col justify-between p-12 select-none overflow-hidden">
@@ -107,10 +110,12 @@ export const StageMonitorCanvas: React.FC<StageMonitorCanvasProps> = ({ liveStat
                 className="font-extrabold whitespace-pre-line leading-[1.18]"
                 style={{
                   fontSize: `${profile.primaryFontSize}px`,
-                  color: profile.primaryColor
+                  color: profile.primaryColor,
+                  textWrap: behavior.balanceLines ? 'balance' : undefined,
+                  ...clamp
                 }}
               >
-                {current.primaryText}
+                {formatLyricLines(current.primaryText, behavior.preserveLineBreaks, behavior.maxLines, behavior.lineOverflowMode)}
               </div>
             )}
 
@@ -119,10 +124,12 @@ export const StageMonitorCanvas: React.FC<StageMonitorCanvasProps> = ({ liveStat
                 className="font-semibold whitespace-pre-line leading-[1.22]"
                 style={{
                   fontSize: `${profile.secondaryFontSize}px`,
-                  color: profile.secondaryColor
+                  color: profile.secondaryColor,
+                  textWrap: behavior.balanceLines ? 'balance' : undefined,
+                  ...clamp
                 }}
               >
-                {current.secondaryText}
+                {formatLyricLines(current.secondaryText, behavior.preserveLineBreaks, behavior.maxLines, behavior.lineOverflowMode)}
               </div>
             )}
           </div>
@@ -146,13 +153,29 @@ export const StageMonitorCanvas: React.FC<StageMonitorCanvasProps> = ({ liveStat
                 </span>
               </div>
               {showPrimary && (
-                <div className="text-4xl font-semibold text-zinc-300 whitespace-pre-line line-clamp-2">
-                  {next.primaryText}
+                <div
+                  data-stage-next-primary="true"
+                  className={`font-semibold text-zinc-300 whitespace-pre-line leading-[1.22] ${behavior.maxLines > 0 && behavior.lineOverflowMode === 'clip' ? '' : 'line-clamp-2'}`}
+                  style={{
+                    fontSize: `${behavior.nextPrimaryFontSize}px`,
+                    textWrap: behavior.balanceLines ? 'balance' : undefined,
+                    ...clamp
+                  }}
+                >
+                  {formatLyricLines(next.primaryText, behavior.preserveLineBreaks, behavior.maxLines, behavior.lineOverflowMode)}
                 </div>
               )}
               {showSecondary && next.secondaryText && (
-                <div className="text-3xl text-zinc-400 italic whitespace-pre-line line-clamp-1">
-                  {next.secondaryText}
+                <div
+                  data-stage-next-secondary="true"
+                  className={`text-zinc-400 italic whitespace-pre-line leading-[1.24] ${behavior.maxLines > 0 && behavior.lineOverflowMode === 'clip' ? '' : 'line-clamp-2'}`}
+                  style={{
+                    fontSize: `${behavior.nextSecondaryFontSize}px`,
+                    textWrap: behavior.balanceLines ? 'balance' : undefined,
+                    ...clamp
+                  }}
+                >
+                  {formatLyricLines(next.secondaryText, behavior.preserveLineBreaks, behavior.maxLines, behavior.lineOverflowMode)}
                 </div>
               )}
             </div>
@@ -163,7 +186,7 @@ export const StageMonitorCanvas: React.FC<StageMonitorCanvasProps> = ({ liveStat
           )}
         </div>
 
-        {liveState.stageAlert.trim() !== '' && (
+        {(liveState.stageAlert ?? '').trim() !== '' && (
           <div className="w-full py-4 px-8 rounded-2xl bg-amber-500 text-black font-black text-4xl uppercase tracking-wide text-center shadow-lg animate-pulse whitespace-pre-line break-words">
             ⚠ BOOTH MESSAGE: {liveState.stageAlert}
           </div>
