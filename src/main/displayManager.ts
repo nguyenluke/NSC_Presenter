@@ -83,6 +83,8 @@ export class DisplayRouter {
       }
     }
 
+    let createdNewOutput = false
+
     profiles.forEach((profile, index) => {
       const existing = this.outputWindows.get(profile.id)
 
@@ -109,8 +111,11 @@ export class DisplayRouter {
       const shouldGoFullscreen =
         profile.windowMode === 'fullscreen' &&
         (targetDisplay.id !== primaryDisplay.id || profile.assignedDisplayId === primaryDisplay.id)
+      // Keep external projecting screens in front, but never block other apps on the working screen.
+      const shouldStayOnTop = shouldGoFullscreen && targetDisplay.id !== primaryDisplay.id
 
       if (!existing || existing.isDestroyed()) {
+        createdNewOutput = true
         const offset = 45 + index * 40
         const win = new BrowserWindow({
           icon: getAppIconPath(),
@@ -121,7 +126,7 @@ export class DisplayRouter {
           height: shouldGoFullscreen ? targetDisplay.bounds.height : 360,
           frame: !shouldGoFullscreen,
           fullscreen: shouldGoFullscreen,
-          alwaysOnTop: shouldGoFullscreen,
+          alwaysOnTop: shouldStayOnTop,
           autoHideMenuBar: true,
           backgroundColor: '#000000',
           webPreferences: {
@@ -176,15 +181,28 @@ export class DisplayRouter {
             existing.setBounds(targetDisplay.bounds)
             existing.setFullScreen(true)
           }
-          existing.setAlwaysOnTop(true, 'screen-saver')
+          if (shouldStayOnTop) {
+            existing.setAlwaysOnTop(true, 'screen-saver')
+          } else {
+            existing.setAlwaysOnTop(false)
+          }
         } else {
           if (existing.isFullScreen()) existing.setFullScreen(false)
-          existing.setAlwaysOnTop(false)
+          if (shouldStayOnTop) {
+            existing.setAlwaysOnTop(true, 'screen-saver')
+          } else {
+            existing.setAlwaysOnTop(false)
+          }
         }
       }
     })
 
-    if (operatorWindow && !operatorWindow.isDestroyed()) {
+    // Return focus to the operator only when opening an output window while the app already has focus,
+    // so background display-metric events never steal focus from Chrome, Zalo, or other apps.
+    const appHasFocus =
+      (operatorWindow && !operatorWindow.isDestroyed() && operatorWindow.isFocused?.()) ||
+      [...this.outputWindows.values()].some((win) => !win.isDestroyed() && win.isFocused?.())
+    if (createdNewOutput && appHasFocus && operatorWindow && !operatorWindow.isDestroyed()) {
       operatorWindow.focus()
     }
 
