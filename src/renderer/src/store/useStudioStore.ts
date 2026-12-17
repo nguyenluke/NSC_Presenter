@@ -9,6 +9,7 @@ import {
   OutputProfile,
   ScreenType,
   ServiceItem,
+  ServiceSetId,
   SlideCue,
   Song,
   SongInput
@@ -69,6 +70,8 @@ interface StudioStore {
   selectedDocumentId: string | null
   selectDocumentDeck: (id: string | null) => void
   activeMediaBin: MediaBin
+  activeServiceSet: ServiceSetId
+  setActiveServiceSet: (setId: ServiceSetId) => void
   liveState: LivePresentationState
 
   refreshLibrarySongs: () => Promise<void>
@@ -98,6 +101,7 @@ interface StudioStore {
   addToService: (itemType: 'song' | 'media', targetId: number) => Promise<void>
   removeFromService: (id: number) => Promise<void>
   moveServiceItem: (id: number, direction: -1 | 1) => Promise<void>
+  reorderServiceItem: (draggedId: number, targetId: number) => Promise<void>
 
   importVisuals: (bin: MediaBin) => Promise<void>
   deleteMedia: (id: number) => Promise<void>
@@ -153,6 +157,8 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   selectedDocumentId: null,
   selectDocumentDeck: (id) => set({ selectedDocumentId: id }),
   activeMediaBin: 'Worship Designs',
+  activeServiceSet: 'sunday',
+  setActiveServiceSet: (setId) => set({ activeServiceSet: setId }),
   liveState: defaultLiveState,
 
   bootstrap: async () => {
@@ -370,7 +376,7 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   },
 
   addToService: async (itemType, targetId) => {
-    const serviceItems = await window.nscApi.addServiceItem(itemType, targetId)
+    const serviceItems = await window.nscApi.addServiceItem(itemType, targetId, get().activeServiceSet)
     set({ serviceItems })
   },
 
@@ -380,13 +386,35 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   },
 
   moveServiceItem: async (id, direction) => {
-    const items = [...get().serviceItems]
+    const allItems = get().serviceItems
+    const target = allItems.find((i) => i.id === id)
+    if (!target) return
+    const setKey = target.setId ?? 'sunday'
+    const items = allItems.filter((i) => (i.setId ?? 'sunday') === setKey)
     const idx = items.findIndex((i) => i.id === id)
     const swapIdx = idx + direction
     if (idx < 0 || swapIdx < 0 || swapIdx >= items.length) return
     const temp = items[idx]
     items[idx] = items[swapIdx]
     items[swapIdx] = temp
+    const reordered = await window.nscApi.reorderServiceItems(items.map((i) => i.id))
+    set({ serviceItems: reordered })
+  },
+
+  reorderServiceItem: async (draggedId, targetId) => {
+    if (draggedId === targetId) return
+    const allItems = get().serviceItems
+    const dragged = allItems.find((i) => i.id === draggedId)
+    const target = allItems.find((i) => i.id === targetId)
+    if (!dragged || !target) return
+    const setKey = dragged.setId ?? 'sunday'
+    if ((target.setId ?? 'sunday') !== setKey) return
+    const items = allItems.filter((i) => (i.setId ?? 'sunday') === setKey)
+    const fromIdx = items.findIndex((i) => i.id === draggedId)
+    const toIdx = items.findIndex((i) => i.id === targetId)
+    if (fromIdx < 0 || toIdx < 0) return
+    const [moved] = items.splice(fromIdx, 1)
+    items.splice(toIdx, 0, moved)
     const reordered = await window.nscApi.reorderServiceItems(items.map((i) => i.id))
     set({ serviceItems: reordered })
   },

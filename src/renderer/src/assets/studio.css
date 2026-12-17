@@ -153,3 +153,28 @@
 .window-caption-button { width: 42px; height: 32px; display: flex; align-items: center; justify-content: center; border-radius: 0; color: #c5c6cc; }
 .window-caption-button:hover { background: #42454c; color: white; }
 .window-caption-button.close:hover { background: #c42b1c; }
+
+@keyframes nscSlideInFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes nscSlideOutFade {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes nscSlideInUp {
+  from { opacity: 0; transform: translateY(28px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes nscSlideOutUp {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-20px); }
+}
+@keyframes nscSlideInZoom {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes nscSlideOutZoom {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(1.03); }
+}

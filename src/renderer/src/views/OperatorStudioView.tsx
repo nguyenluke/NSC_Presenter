@@ -12,6 +12,7 @@ import {
   Film,
   Folder,
   FolderPlus,
+  GripVertical,
   Image as ImageIcon,
   Keyboard,
   LayoutGrid,
@@ -36,7 +37,7 @@ import {
   Volume2,
   X
 } from 'lucide-react'
-import { MediaBin, OutputProfile, Song } from '@shared/types'
+import { MediaBin, OutputProfile, SERVICE_SETS, Song } from '@shared/types'
 import { timerDisplay } from '@shared/timer'
 import { ScaledMonitorFrame } from '../components/outputs/ScaledMonitorFrame'
 import { AudioBinDrawer } from '../components/studio/AudioBinDrawer'
@@ -81,6 +82,8 @@ export const OperatorStudioView: React.FC = () => {
     selectedDocumentId,
     selectDocumentDeck,
     activeMediaBin,
+    activeServiceSet,
+    setActiveServiceSet,
     liveState,
     selectSongForDeck,
     setActiveMediaBin,
@@ -98,6 +101,7 @@ export const OperatorStudioView: React.FC = () => {
     addToService,
     removeFromService,
     moveServiceItem,
+    reorderServiceItem,
     importVisuals,
     deleteMedia,
     importAudioTracks,
@@ -159,6 +163,12 @@ export const OperatorStudioView: React.FC = () => {
   const [libraryFilter, setLibraryFilter] = useState('')
   const [slideCardWidth, setSlideCardWidth] = useState(230)
   const [slideViewStyle, setSlideViewStyle] = useState<'grid' | 'list'>('grid')
+  const [draggedServiceItemId, setDraggedServiceItemId] = useState<number | null>(null)
+  const activeSetItems = useMemo(
+    () => serviceItems.filter((item) => (item.setId ?? 'sunday') === activeServiceSet),
+    [serviceItems, activeServiceSet]
+  )
+  const activeSetMeta = SERVICE_SETS.find((s) => s.id === activeServiceSet) ?? SERVICE_SETS[0]
 
   // 3. Dynamic Preview Monitor & Show Controls Rail States
   const [previewProfileId, setPreviewProfileId] = useState<string>('')
@@ -185,8 +195,28 @@ export const OperatorStudioView: React.FC = () => {
     return () => document.removeEventListener('pointerdown', dismiss)
   }, [showTextPopover, showThemePopover])
 
-  // Global Booth Keyboard Shortcuts
+  // Global Booth Keyboard Shortcuts & Clicker Navigation
   useEffect(() => {
+    const runShortcut = (input: Parameters<typeof findShortcutAction>[1], preventDefault?: () => void): void => {
+      const action = findShortcutAction(shortcutBindings, input)
+      if (!action) return
+      if (action === 'search') { preventDefault?.(); setShowSearchModal(true); return }
+      if (centerMode !== 'show' && centerMode !== 'bible') return
+      preventDefault?.()
+      if (action === 'next') void stepSlide(1)
+      else if (action === 'previous') void stepSlide(-1)
+      else if (action === 'clearText') void updateLiveFlags({ clearText: true, foregroundMedia: null })
+      else if (action === 'clearMedia') void updateLiveFlags({ clearBackground: true, foregroundMedia: null })
+      else if (action === 'logo') void updateLiveFlags({ showLogo: !liveState.showLogo, blackout: false })
+      else if (action === 'blackout') void updateLiveFlags({ blackout: !liveState.blackout })
+      else if (action.startsWith('section') && !selectedDocumentId) void jumpToSectionNumber(Number(action.slice(7)))
+    }
+
+    const isModalPaused = (): boolean =>
+      showAudioOverlay || showSharedLibrary || showMediaStorage || showShortcutEditor ||
+      showDocumentImport || visualImportBusy || showDisplayMatrix || showSearchModal ||
+      showTextPopover || showThemePopover
+
     const onKeyDown = (e: KeyboardEvent): void => {
       if (showAudioOverlay) { if (e.key === 'Escape') { e.preventDefault(); setShowAudioOverlay(false) }; return }
       if (showSharedLibrary || showMediaStorage || showShortcutEditor || showDocumentImport || visualImportBusy) return
@@ -199,34 +229,39 @@ export const OperatorStudioView: React.FC = () => {
         return
       }
       const target = e.target as HTMLElement | null
+      const isTextEntryInput =
+        target instanceof HTMLInputElement &&
+        !['range', 'checkbox', 'radio', 'button', 'color', 'file'].includes(target.type)
+      const isClickerPageKey =
+        e.code === 'PageDown' || e.code === 'PageUp' ||
+        e.key === 'PageDown' || e.key === 'PageUp' || e.key === 'Next' || e.key === 'Prior'
       if (
         e.repeat || e.isComposing || e.getModifierState('AltGraph') ||
         showDisplayMatrix ||
         showSearchModal ||
         (target &&
-          (target.tagName === 'INPUT' ||
+          (isTextEntryInput ||
             target.tagName === 'TEXTAREA' ||
-            target.tagName === 'SELECT' || target.isContentEditable || target.closest('[role="dialog"]')))
+            (target.tagName === 'SELECT' && !isClickerPageKey) ||
+            target.isContentEditable ||
+            target.closest('[role="dialog"]')))
       ) {
         return
       }
 
-      const action = findShortcutAction(shortcutBindings, e)
-      if (!action) return
-      if (action === 'search') { e.preventDefault(); setShowSearchModal(true); return }
-      if (centerMode !== 'show' && centerMode !== 'bible') return
-      e.preventDefault()
-      if (action === 'next') void stepSlide(1)
-      else if (action === 'previous') void stepSlide(-1)
-      else if (action === 'clearText') void updateLiveFlags({ clearText: true, foregroundMedia: null })
-      else if (action === 'clearMedia') void updateLiveFlags({ clearBackground: true, foregroundMedia: null })
-      else if (action === 'logo') void updateLiveFlags({ showLogo: !liveState.showLogo, blackout: false })
-      else if (action === 'blackout') void updateLiveFlags({ blackout: !liveState.blackout })
-      else if (action.startsWith('section') && !selectedDocumentId) void jumpToSectionNumber(Number(action.slice(7)))
+      runShortcut(e, () => e.preventDefault())
     }
 
+    const unsubscribeForwarded = window.nscApi.onForwardedKey?.((input) => {
+      if (isModalPaused()) return
+      runShortcut(input)
+    })
+
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      unsubscribeForwarded?.()
+    }
   }, [
     centerMode,
     showDisplayMatrix,
@@ -326,10 +361,11 @@ export const OperatorStudioView: React.FC = () => {
     setShowThemePopover(false)
   }
 
-  const updateAudienceFormatting = async (target: string, patch: Partial<OutputProfile>): Promise<void> => {
+  const updateScreenFormatting = async (target: string, patch: Partial<OutputProfile>): Promise<void> => {
     const currentProfiles = useStudioStore.getState().outputProfiles
-    for (const profile of currentProfiles.filter((item) => item.screenType === 'audience' &&
-      (target === 'all' || item.id === target))) {
+    for (const profile of currentProfiles.filter((item) =>
+      target === 'all' ? item.screenType === 'audience' : item.id === target
+    )) {
       await saveOutputProfile({ ...profile, ...patch,
         primaryTextStyle: patch.primaryTextStyle ?? profile.primaryTextStyle,
         secondaryTextStyle: patch.secondaryTextStyle ?? profile.secondaryTextStyle })
@@ -412,7 +448,7 @@ export const OperatorStudioView: React.FC = () => {
           </button>
 
           {showTextPopover && (
-            <TextFormattingPopover profiles={audienceProfiles} liveState={liveState} onChange={updateAudienceFormatting}
+            <TextFormattingPopover profiles={outputProfiles} liveState={liveState} onChange={updateScreenFormatting}
               onClose={() => setShowTextPopover(false)} />
           )}
           {showThemePopover && (
@@ -586,10 +622,10 @@ export const OperatorStudioView: React.FC = () => {
       {/* =====================================================================
           MAIN WORKSPACE ROUTING: Edit | Reflow | Show + Bible + Right Preview
          ===================================================================== */}
-      {(audioPlayback.activePadKey || audioPlayback.playingTrackId !== null) && <div role="status" aria-label="Now playing audio" className="flex items-center gap-3 px-4 py-1.5 border-b border-[#343741] bg-[#1d2a27] text-xs text-emerald-200 shrink-0">
+      {(audioPlayback.activePadLabel || audioPlayback.playingTrackId !== null) && <div role="status" aria-label="Now playing audio" className="flex items-center gap-3 px-4 py-1.5 border-b border-[#343741] bg-[#1d2a27] text-xs text-emerald-200 shrink-0">
         <Music2 size={14} className="shrink-0" />
         <span className="flex-1 truncate">Now playing: {[
-          audioPlayback.activePadKey ? audioPlayback.padSoundName + ' · ' + audioPlayback.activePadKey : '',
+          audioPlayback.activePadLabel ? audioPlayback.padSoundName + ' · ' + audioPlayback.activePadLabel : '',
           audioPlayback.playingTrackId !== null ? audioPlayback.playingTrackTitle : ''
         ].filter(Boolean).join(' + ')}</span>
         <button onClick={() => setShowAudioOverlay(true)} className="text-emerald-300 hover:text-white">Audio controls</button>
@@ -737,28 +773,52 @@ export const OperatorStudioView: React.FC = () => {
                   </div>
                 </div>
 
-                {/* PLAYLISTS */}
+                {/* PLAYLISTS (3 Fixed Service Sets: Sunday Service, Worship Night, Event) */}
                 <div className="flex-1 flex flex-col min-h-0">
                   <div className="px-3 py-1.5 bg-[#2b2d31] border-b border-[#191a1d] flex items-center justify-between">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                       Playlists
                     </span>
-                    <span className="text-[10px] text-zinc-500">{serviceItems.length} items</span>
+                    <span className="text-[10px] text-zinc-500">{activeSetItems.length} items</span>
+                  </div>
+
+                  <div role="tablist" aria-label="Service sets" className="grid grid-cols-3 gap-0.5 p-1 bg-[#1b1c20] border-b border-[#1d1e22]">
+                    {SERVICE_SETS.map((setDef) => {
+                      const active = activeServiceSet === setDef.id
+                      const shortLabel = setDef.id === 'sunday' ? 'Sunday' : setDef.id === 'worship_night' ? 'Worship' : 'Event'
+                      return (
+                        <button
+                          key={setDef.id}
+                          role="tab"
+                          aria-selected={active}
+                          aria-label={setDef.label}
+                          title={setDef.label}
+                          onClick={() => setActiveServiceSet(setDef.id)}
+                          className={`py-1 px-1 rounded text-[10px] font-semibold truncate transition ${
+                            active
+                              ? 'bg-[#363a45] text-amber-200 shadow'
+                              : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#26282e]'
+                          }`}
+                        >
+                          {shortLabel}
+                        </button>
+                      )
+                    })}
                   </div>
 
                   <div className="px-3 py-1.5 bg-[#282a2e] border-b border-[#1d1e22] flex items-center gap-1.5 text-xs text-amber-200 font-medium">
-                    <ListMusic className="w-3.5 h-3.5 text-orange-400" />
-                    Sunday Service Worship
+                    <ListMusic className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                    <span className="truncate">{activeSetMeta.label}</span>
                   </div>
 
                   <div className="flex-1 overflow-y-auto py-1">
-                    {serviceItems.length === 0 && (
+                    {activeSetItems.length === 0 && (
                       <div className="p-4 text-center text-[11px] text-zinc-500">
-                        Hover a song in Library above and click <b>+Play</b> to add it to Sunday&apos;s Playlist.
+                        Hover a song in Library above and click <b>+Play</b> to add it to <b>{activeSetMeta.label}</b>.
                       </div>
                     )}
 
-                    {serviceItems.map((item, idx) => {
+                    {activeSetItems.map((item, idx) => {
                       const song =
                         item.itemType === 'song'
                           ? songs.find((s) => s.id === item.targetId)
@@ -771,10 +831,31 @@ export const OperatorStudioView: React.FC = () => {
 
                       const isSelected = song ? selectedSong?.id === song.id : false
                       const isLive = song ? liveState.activeSongId === song.id : false
+                      const isDragging = draggedServiceItemId === item.id
 
                       return (
                         <div
                           key={item.id}
+                          draggable
+                          onDragStart={(e) => {
+                            setDraggedServiceItemId(item.id)
+                            e.dataTransfer.effectAllowed = 'move'
+                            e.dataTransfer.setData('text/plain', String(item.id))
+                          }}
+                          onDragOver={(e) => {
+                            e.preventDefault()
+                            e.dataTransfer.dropEffect = 'move'
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault()
+                            const raw = e.dataTransfer.getData('text/plain')
+                            const sourceId = draggedServiceItemId ?? (raw ? Number(raw) : null)
+                            setDraggedServiceItemId(null)
+                            if (sourceId !== null && Number.isFinite(sourceId)) {
+                              void reorderServiceItem(sourceId, item.id)
+                            }
+                          }}
+                          onDragEnd={() => setDraggedServiceItemId(null)}
                           onClick={() => {
                             if (song) selectSongForDeck(song.id)
                             else if (asset) {
@@ -782,15 +863,18 @@ export const OperatorStudioView: React.FC = () => {
                               else triggerBackgroundMedia(asset)
                             }
                           }}
-                          className={`group px-3 py-1.5 cursor-pointer flex items-center justify-between text-xs ${
+                          className={`group px-2 py-1.5 cursor-pointer flex items-center justify-between gap-1 text-xs ${
+                            isDragging ? 'opacity-50' : ''
+                          } ${
                             isSelected
                               ? 'bg-[#363942] text-white'
                               : 'text-zinc-300 hover:bg-[#2d2f35]'
                           }`}
                         >
-                          <div className="flex items-center gap-2 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <GripVertical className="w-3 h-3 text-zinc-500 shrink-0 cursor-grab" />
                             <span
-                              className={`text-[10px] font-mono w-4 text-right ${
+                              className={`text-[10px] font-mono w-3.5 text-right shrink-0 ${
                                 isLive ? 'text-orange-400 font-bold' : 'text-zinc-500'
                               }`}
                             >
@@ -806,33 +890,41 @@ export const OperatorStudioView: React.FC = () => {
                             </span>
                           </div>
 
-                          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 shrink-0">
+                          <div className="flex items-center gap-0.5 shrink-0">
                             <button
+                              type="button"
+                              aria-label={`Move ${song ? song.titlePrimary : asset?.title} up`}
+                              disabled={idx === 0}
                               onClick={(e) => {
                                 e.stopPropagation()
-                                moveServiceItem(item.id, -1)
+                                void moveServiceItem(item.id, -1)
                               }}
-                              className="p-0.5 text-zinc-400 hover:text-white"
+                              className="p-0.5 text-zinc-400 hover:text-white disabled:opacity-25 disabled:pointer-events-none"
                               title="Move Up"
                             >
                               <ArrowUp className="w-3 h-3" />
                             </button>
                             <button
+                              type="button"
+                              aria-label={`Move ${song ? song.titlePrimary : asset?.title} down`}
+                              disabled={idx === activeSetItems.length - 1}
                               onClick={(e) => {
                                 e.stopPropagation()
-                                moveServiceItem(item.id, 1)
+                                void moveServiceItem(item.id, 1)
                               }}
-                              className="p-0.5 text-zinc-400 hover:text-white"
+                              className="p-0.5 text-zinc-400 hover:text-white disabled:opacity-25 disabled:pointer-events-none"
                               title="Move Down"
                             >
                               <ArrowDown className="w-3 h-3" />
                             </button>
                             <button
+                              type="button"
+                              aria-label={`Remove ${song ? song.titlePrimary : asset?.title}`}
                               onClick={(e) => {
                                 e.stopPropagation()
-                                removeFromService(item.id)
+                                void removeFromService(item.id)
                               }}
-                              className="p-0.5 text-zinc-400 hover:text-red-400"
+                              className="p-0.5 text-zinc-400 hover:text-red-400 opacity-60 group-hover:opacity-100"
                               title="Remove"
                             >
                               <X className="w-3.5 h-3.5" />

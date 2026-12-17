@@ -10,6 +10,7 @@ import {
   MediaAsset,
   MediaBin,
   OutputProfile,
+  ServiceSetId,
   SongInput
 } from '@shared/types'
 import { PresenterDatabase } from './database'
@@ -83,7 +84,8 @@ function createOperatorWindow(): void {
     minWidth: 1120,
     minHeight: 700,
     frame: false,
-    titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
+    titleBarStyle: isMac ? 'hiddenInset' : undefined,
+    alwaysOnTop: false,
     trafficLightPosition: isMac ? { x: 14, y: 18 } : undefined,
     backgroundColor: '#1e1f22',
     show: false,
@@ -196,6 +198,11 @@ function registerIpcHandlers(): void {
     const result = await songLibrary.synchronize()
     return { ...libraryPayload(), result }
   })
+  ipcMain.handle('nsc:library-reset', async (event) => {
+    requireOperator(event)
+    const discarded = await songLibrary.resetLocalChanges()
+    return { ...libraryPayload(), discarded }
+  })
   ipcMain.handle('nsc:library-resolve', async (event, sharedId: string, choice: 'local' | 'shared', revision: number) => {
     requireOperator(event)
     await songLibrary.resolve(sharedId, choice, revision)
@@ -243,8 +250,8 @@ function registerIpcHandlers(): void {
     }
   })
 
-  ipcMain.handle('nsc:add-service-item', (_e, payload: { itemType: 'song' | 'media'; targetId: number }) => {
-    return db.addServiceItem(payload.itemType, payload.targetId)
+  ipcMain.handle('nsc:add-service-item', (_e, payload: { itemType: 'song' | 'media'; targetId: number; setId?: ServiceSetId }) => {
+    return db.addServiceItem(payload.itemType, payload.targetId, true, payload.setId ?? 'sunday')
   })
 
   ipcMain.handle('nsc:remove-service-item', (_e, id: number) => {
@@ -421,6 +428,11 @@ app.whenReady().then(async () => {
       if (existing) {
         const updated = db.saveOutputProfile({ ...existing, enabled: false })
         displayRouter.broadcast(liveState, updated, operatorWindow)
+      }
+    },
+    (input) => {
+      if (operatorWindow && !operatorWindow.isDestroyed()) {
+        operatorWindow.webContents.send('nsc:forwarded-key', input)
       }
     }
   )

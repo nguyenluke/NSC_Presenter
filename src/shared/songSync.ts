@@ -32,10 +32,17 @@ export interface SongSyncConflict {
   sharedDeleted: boolean
 }
 
+export interface PendingChangeSummary {
+  sharedId: string
+  title: string
+  action: 'added' | 'edited' | 'deleted'
+}
+
 export interface SongSyncStatus {
   config: LibraryConfig | null
   email: string | null
   pending: number
+  pendingChanges?: PendingChangeSummary[]
   busy: boolean
 }
 

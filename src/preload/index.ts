@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { LibraryConfig, SongSyncStatus, SongSyncResult } from '../shared/songSync'
-import { ShortcutBindings } from '../shared/keyboardShortcuts'
+import { KeyInput, ShortcutBindings } from '../shared/keyboardShortcuts'
 import { DocumentImportProgress } from '../shared/documents'
 import {
   AudioCategory,
@@ -13,6 +13,7 @@ import {
   MediaStorageStatus,
   OutputProfile,
   ServiceItem,
+  ServiceSetId,
   Song,
   SongInput
 } from '@shared/types'
@@ -30,6 +31,11 @@ const nscApi = {
   },
   getShortcuts: (): Promise<ShortcutBindings> => ipcRenderer.invoke('nsc:get-shortcuts'),
   saveShortcuts: (bindings: ShortcutBindings): Promise<ShortcutBindings> => ipcRenderer.invoke('nsc:save-shortcuts', bindings),
+  onForwardedKey: (callback: (input: KeyInput) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, input: KeyInput): void => callback(input)
+    ipcRenderer.on('nsc:forwarded-key', handler)
+    return () => ipcRenderer.removeListener('nsc:forwarded-key', handler)
+  },
   mediaStorageStatus: (): Promise<MediaStorageStatus> => ipcRenderer.invoke('nsc:media-storage-status'),
   chooseMediaFolder: (): Promise<(MediaStorageStatus & { copied: number }) | null> => ipcRenderer.invoke('nsc:choose-media-folder'),
   libraryStatus: (): Promise<SongSyncStatus> => ipcRenderer.invoke('nsc:library-status'),
@@ -37,6 +43,7 @@ const nscApi = {
   librarySignIn: (email: string, password: string): Promise<SongSyncStatus> => ipcRenderer.invoke('nsc:library-sign-in', email, password),
   librarySignOut: (): Promise<SongSyncStatus> => ipcRenderer.invoke('nsc:library-sign-out'),
   syncLibrary: (): Promise<LibraryPayload & { result: SongSyncResult }> => ipcRenderer.invoke('nsc:library-sync'),
+  resetLocalLibrary: (): Promise<LibraryPayload & { discarded: number }> => ipcRenderer.invoke('nsc:library-reset'),
   resolveLibraryConflict: (sharedId: string, choice: 'local' | 'shared', revision: number): Promise<LibraryPayload> =>
     ipcRenderer.invoke('nsc:library-resolve', sharedId, choice, revision),
 
@@ -56,8 +63,8 @@ const nscApi = {
   deleteSong: (id: number): Promise<{ songs: Song[]; serviceItems: ServiceItem[] }> =>
     ipcRenderer.invoke('nsc:delete-song', id),
 
-  addServiceItem: (itemType: 'song' | 'media', targetId: number): Promise<ServiceItem[]> =>
-    ipcRenderer.invoke('nsc:add-service-item', { itemType, targetId }),
+  addServiceItem: (itemType: 'song' | 'media', targetId: number, setId: ServiceSetId = 'sunday'): Promise<ServiceItem[]> =>
+    ipcRenderer.invoke('nsc:add-service-item', { itemType, targetId, setId }),
 
   removeServiceItem: (id: number): Promise<ServiceItem[]> =>
     ipcRenderer.invoke('nsc:remove-service-item', id),

@@ -263,6 +263,35 @@ test('PostgreSQL song library, permissions, and offline synchronization', async 
     assert.throws(() => validateSongPayload({ ...songInput('Bad'), arrangement: ['missing'] }), /missing section/)
   })
 
+  await t.test('resetLocalChanges discards local edits, deletions, and unsynced songs to match shared library', async () => {
+    const d = await device(0)
+    await d.sync.synchronize()
+    const cleanCount = d.db.getAllSongs().length
+    assert.equal(d.db.getPendingSongs().length, 0)
+
+    const target = d.db.getAllSongs()[0]
+    const originalTitle = target.titlePrimary
+    d.db.saveSong({ ...target, titlePrimary: 'Accidental local edit' })
+    const deletedSong = d.db.getAllSongs()[1]
+    if (deletedSong) d.db.deleteSong(deletedSong.id)
+    const unsynced = d.db.saveSong(songInput('Unsynced local draft'))
+    d.db.addServiceItem('song', target.id)
+    d.db.addServiceItem('song', unsynced.id)
+
+    const statusBefore = d.sync.status()
+    assert.ok(statusBefore.pending >= 2)
+    assert.ok(statusBefore.pendingChanges.some((c) => c.action === 'edited' && c.title.includes('Accidental local edit')))
+    assert.ok(statusBefore.pendingChanges.some((c) => c.action === 'added' && c.title.includes('Unsynced local draft')))
+
+    const discarded = await d.sync.resetLocalChanges()
+    assert.ok(discarded >= 2)
+    assert.equal(d.db.getPendingSongs().length, 0)
+    assert.equal(d.db.getAllSongs().length, cleanCount)
+    assert.equal(d.db.getAllSongs().find((s) => s.id === target.id).titlePrimary, originalTitle)
+    assert.equal(d.db.getAllSongs().some((s) => s.titlePrimary === 'Unsynced local draft'), false)
+    assert.deepEqual(d.db.getServiceItems().map((item) => item.targetId), [target.id])
+  })
+
   await t.test('legacy SQLite migration preserves songs, playlists, and an original-file backup', async () => {
     const initSqlJs = require('sql.js')
     const SQL = await initSqlJs({ locateFile: () => require.resolve('sql.js/dist/sql-wasm.wasm') })

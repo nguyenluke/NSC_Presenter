@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Cloud, RefreshCw, X } from 'lucide-react'
+import { Cloud, RefreshCw, RotateCcw, X } from 'lucide-react'
 import { LibraryConfig, SongSyncResult, SongSyncStatus } from '@shared/songSync'
 import { useStudioStore } from '../../store/useStudioStore'
 
@@ -50,9 +50,27 @@ export const SharedLibraryModal: React.FC<{ onClose: () => void }> = ({ onClose 
           {temporarySongCount > 0 && <p className="text-xs text-cyan-200">
             {temporarySongCount} song{temporarySongCount === 1 ? ' has' : 's have'} temporary edits. These edits are excluded from sync. Save Song first if you want to keep and sync them.
           </p>}
-          <div className="rounded border border-[#3a3d46] p-3 text-xs flex items-center justify-between gap-3">
-            <span>{status ? `${status.pending} local change${status.pending === 1 ? '' : 's'} waiting to sync` : 'Loading library status…'}</span>
-            <button disabled={busy || !status} className="text-blue-300 hover:underline disabled:opacity-40" onClick={() => setShowSettings(!showSettings)}>{showSettings ? 'Hide connection' : 'Connection settings'}</button>
+          <div className="rounded border border-[#3a3d46] p-3 text-xs space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <span>{status ? `${status.pending} local change${status.pending === 1 ? '' : 's'} waiting to sync` : 'Loading library status…'}</span>
+              <button disabled={busy || !status} className="text-blue-300 hover:underline disabled:opacity-40" onClick={() => setShowSettings(!showSettings)}>{showSettings ? 'Hide connection' : 'Connection settings'}</button>
+            </div>
+            {status?.pendingChanges && status.pendingChanges.length > 0 && (
+              <ul aria-label="Pending local changes" className="max-h-32 overflow-y-auto space-y-1 border-t border-[#32353d] pt-2">
+                {status.pendingChanges.map((change) => (
+                  <li key={change.sharedId} className="flex items-center justify-between gap-2 text-[11px] text-zinc-300">
+                    <span className="truncate">{change.title}</span>
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase shrink-0 ${
+                      change.action === 'deleted'
+                        ? 'bg-red-500/20 text-red-300'
+                        : change.action === 'added'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-amber-500/20 text-amber-300'
+                    }`}>{change.action}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
           {showSettings && (
             <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void run(async () => {
@@ -80,11 +98,32 @@ export const SharedLibraryModal: React.FC<{ onClose: () => void }> = ({ onClose 
           {status?.email && (
             <div className="space-y-3">
               <div className="flex justify-between items-center text-xs gap-2"><span className="truncate">Signed in as {status.email}</span><button disabled={busy} className={buttonClass} onClick={() => void run(async () => { await window.nscApi.librarySignOut(); setResult(null) })}>Sign out</button></div>
-              <button disabled={busy || showSettings} className="rounded bg-blue-600 hover:bg-blue-500 px-4 py-2 text-sm font-semibold flex items-center gap-2 disabled:opacity-40" onClick={() => void run(async () => {
-                const data = await window.nscApi.syncLibrary()
-                setResult(data.result)
-                setNotice(`${data.result.uploaded} uploaded, ${data.result.downloaded} downloaded. ${data.result.conflicts.length ? 'Review conflicting songs below.' : 'Song sync complete.'}`)
-              })}><RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} />{busy ? 'Working…' : 'Sync songs'}</button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button disabled={busy || showSettings} className="rounded bg-blue-600 hover:bg-blue-500 px-4 py-2 text-sm font-semibold flex items-center gap-2 disabled:opacity-40" onClick={() => void run(async () => {
+                  const data = await window.nscApi.syncLibrary()
+                  setResult(data.result)
+                  setNotice(`${data.result.uploaded} uploaded, ${data.result.downloaded} downloaded. ${data.result.conflicts.length ? 'Review conflicting songs below.' : 'Song sync complete.'}`)
+                })}><RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} />{busy ? 'Working…' : 'Sync songs'}</button>
+                {status.pending > 0 && (
+                  <button
+                    disabled={busy || showSettings}
+                    className="rounded border border-red-500/40 bg-red-500/15 hover:bg-red-500/25 px-3.5 py-2 text-sm font-semibold text-red-200 flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                    onClick={() => {
+                      const count = status.pending
+                      const message = `Reset ${count} local song change${count === 1 ? '' : 's'} to match the Shared Song Library?\n\n• Edited or deleted shared songs will be restored from the cloud.\n• Unsynced new local songs will be removed.\n• Playlists for kept songs, media files, and screen settings stay on this PC.`
+                      if (!window.confirm(message)) return
+                      void run(async () => {
+                        const data = await window.nscApi.resetLocalLibrary()
+                        setResult(null)
+                        setNotice(`Reset complete: ${data.discarded} local change${data.discarded === 1 ? '' : 's'} discarded. Local songs now match the shared library.`)
+                      })
+                    }}
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    Reset local changes
+                  </button>
+                )}
+              </div>
               <p className="text-xs text-zinc-400">Sync before service. Changes stay local until you sync again. Songs with the same title are kept separate unless they share the same song ID.</p>
             </div>
           )}

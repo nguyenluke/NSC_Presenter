@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { randomUUID } from 'crypto'
 import { PendingSong, SharedSong, validateSharedSong } from '../shared/songSync'
+import { SERVICE_SETS } from '../shared/types'
 import { app } from 'electron'
 import initSqlJs, { Database, SqlJsStatic } from 'sql.js'
 import {
@@ -11,6 +12,7 @@ import {
   MediaBin,
   OutputProfile,
   ServiceItem,
+  ServiceSetId,
   Song,
   SongInput
 } from '@shared/types'
@@ -66,6 +68,8 @@ export class PresenterDatabase {
     this.createSchema()
     const mediaColumns = this.db.exec('PRAGMA table_info(media_assets)')[0].values.map(row => String(row[1]))
     if (!mediaColumns.includes('document_json')) this.db.run('ALTER TABLE media_assets ADD COLUMN document_json TEXT')
+    const serviceColumns = this.db.exec('PRAGMA table_info(service_items)')[0].values.map(row => String(row[1]))
+    if (!serviceColumns.includes('set_id')) this.db.run("ALTER TABLE service_items ADD COLUMN set_id TEXT NOT NULL DEFAULT 'sunday'")
     this.seedDefaultsIfNeeded()
     for (const song of this.getAllSongs()) {
       if (!this.syncRowByLocalId(song.id)) this.markSongDirty(song.id, song)
@@ -123,6 +127,7 @@ export class PresenterDatabase {
 
       CREATE TABLE IF NOT EXISTS service_items (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        set_id TEXT NOT NULL DEFAULT 'sunday',
         item_type TEXT NOT NULL,
         target_id INTEGER NOT NULL,
         sort_order INTEGER NOT NULL
@@ -566,6 +571,55 @@ export class PresenterDatabase {
     this.persist()
   }
 
+  public resetPendingLocalSongs(remoteSongs: SharedSong[]): number {
+    for (const remote of remoteSongs) validateSharedSong(remote)
+    const pending = this.getPendingSongs()
+    if (pending.length === 0) return 0
+
+    const remoteIds = new Set(remoteSongs.map((remote) => remote.id))
+    let changed = 0
+
+    this.db.run('BEGIN')
+    try {
+      for (const item of pending) {
+        if (remoteIds.has(item.sharedId)) continue
+        const stmt = this.db.prepare('SELECT local_id FROM song_sync WHERE shared_id = ?')
+        let localId: number | null = null
+        try {
+          stmt.bind([item.sharedId])
+          if (stmt.step()) {
+            const row = stmt.getAsObject()
+            localId = row.local_id == null ? null : Number(row.local_id)
+          }
+        } finally { stmt.free() }
+        if (localId !== null) {
+          this.db.run('DELETE FROM songs WHERE id = ?', [localId])
+          this.db.run("DELETE FROM service_items WHERE item_type = 'song' AND target_id = ?", [localId])
+        }
+        this.db.run('DELETE FROM song_sync WHERE shared_id = ?', [item.sharedId])
+        changed++
+      }
+      this.db.run('COMMIT')
+    } catch (error) {
+      this.db.run('ROLLBACK')
+      throw error
+    }
+
+    for (const remote of remoteSongs) {
+      const stmt = this.db.prepare('SELECT dirty, revision, mutation_id FROM song_sync WHERE shared_id = ?')
+      let existing: Record<string, unknown> | undefined
+      try { stmt.bind([remote.id]); existing = stmt.step() ? stmt.getAsObject() : undefined }
+      finally { stmt.free() }
+      if (!existing || existing.dirty || Number(existing.revision) !== remote.revision ||
+          String(existing.mutation_id) !== remote.mutation_id) {
+        if (this.applySharedSong(remote, true)) changed++
+      }
+    }
+
+    this.persist()
+    return changed
+  }
+
   public getMediaAssets(): MediaAsset[] {
     const stmt = this.db.prepare('SELECT * FROM media_assets ORDER BY id DESC')
     const assets: MediaAsset[] = []
@@ -689,10 +743,13 @@ export class PresenterDatabase {
   public getServiceItems(): ServiceItem[] {
     const stmt = this.db.prepare('SELECT * FROM service_items ORDER BY sort_order ASC, id ASC')
     const items: ServiceItem[] = []
+    const validSets = new Set<string>(SERVICE_SETS.map((s) => s.id))
     while (stmt.step()) {
       const row = stmt.getAsObject()
+      const rawSet = String(row.set_id ?? 'sunday')
       items.push({
         id: Number(row.id),
+        setId: (validSets.has(rawSet) ? rawSet : 'sunday') as ServiceSetId,
         itemType: String(row.item_type) as 'song' | 'media',
         targetId: Number(row.target_id),
         sortOrder: Number(row.sort_order)
@@ -702,11 +759,17 @@ export class PresenterDatabase {
     return items
   }
 
-  public addServiceItem(itemType: 'song' | 'media', targetId: number, shouldPersist = true): ServiceItem[] {
-    const existing = this.getServiceItems()
+  public addServiceItem(
+    itemType: 'song' | 'media',
+    targetId: number,
+    shouldPersist = true,
+    setId: ServiceSetId = 'sunday'
+  ): ServiceItem[] {
+    const safeSet: ServiceSetId = SERVICE_SETS.some((s) => s.id === setId) ? setId : 'sunday'
+    const existing = this.getServiceItems().filter((item) => item.setId === safeSet)
     this.db.run(
-      'INSERT INTO service_items (item_type, target_id, sort_order) VALUES (?, ?, ?)',
-      [itemType, targetId, existing.length]
+      'INSERT INTO service_items (set_id, item_type, target_id, sort_order) VALUES (?, ?, ?, ?)',
+      [safeSet, itemType, targetId, existing.length]
     )
     if (shouldPersist) this.persist()
     return this.getServiceItems()
