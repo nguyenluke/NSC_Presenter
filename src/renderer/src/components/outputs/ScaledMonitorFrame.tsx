@@ -28,7 +28,8 @@ export const ScaledMonitorFrame: React.FC<ScaledMonitorFrameProps> = ({
       if (rect.width > 0 && rect.height > 0) {
         const scaleX = rect.width / 1920
         const scaleY = rect.height / 1080
-        setScale(Math.min(scaleX, scaleY))
+        const nextScale = Math.min(scaleX, scaleY)
+        setScale((prev) => (Math.abs(prev - nextScale) > 0.0005 ? nextScale : prev))
       }
     }
 

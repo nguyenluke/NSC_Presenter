@@ -67,6 +67,7 @@ interface StudioStore {
   storagePath: string
 
   selectedSongId: number | null
+  recentSongIds: number[]
   selectedDocumentId: string | null
   selectDocumentDeck: (id: string | null) => void
   activeMediaBin: MediaBin
@@ -141,6 +142,45 @@ const defaultLiveState: LivePresentationState = {
   timerMode: 'countdown'
 }
 
+const RECENT_SONGS_STORAGE_KEY = 'nsc.recentSongIds'
+const MAX_STORED_RECENT_SONGS = 30
+
+function readRecentSongIds(): number[] {
+  try {
+    const raw = window.localStorage.getItem(RECENT_SONGS_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((id): id is number => Number.isInteger(id) && id > 0).slice(0, MAX_STORED_RECENT_SONGS)
+  } catch {
+    return []
+  }
+}
+
+function writeRecentSongIds(ids: number[]): void {
+  try {
+    window.localStorage.setItem(RECENT_SONGS_STORAGE_KEY, JSON.stringify(ids.slice(0, MAX_STORED_RECENT_SONGS)))
+  } catch {
+    // Restricted storage contexts (e.g. data: test harnesses) keep recent songs in memory.
+  }
+}
+
+function nextRecentSongIds(
+  currentIds: number[],
+  songs: Song[],
+  songId: number,
+  moveIfAlreadyInTop10: boolean
+): number[] {
+  if (!songs.some((song) => song.id === songId)) return currentIds
+  const validSet = new Set(songs.map((song) => song.id))
+  const cleaned = currentIds.filter((id) => validSet.has(id))
+  const top10 = cleaned.slice(0, 10)
+  if (!moveIfAlreadyInTop10 && top10.includes(songId)) return cleaned
+  const updated = [songId, ...cleaned.filter((id) => id !== songId)].slice(0, MAX_STORED_RECENT_SONGS)
+  writeRecentSongIds(updated)
+  return updated
+}
+
 export const useStudioStore = create<StudioStore>((set, get) => ({
   initialized: false,
   songs: [],
@@ -154,6 +194,7 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   storagePath: '',
 
   selectedSongId: null,
+  recentSongIds: readRecentSongIds(),
   selectedDocumentId: null,
   selectDocumentDeck: (id) => set({ selectedDocumentId: id }),
   activeMediaBin: 'Worship Designs',
@@ -201,7 +242,11 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   dismissDisplayAlert: () => set({ newlyDetectedDisplayAlert: false }),
 
   selectSongForDeck: (songId) => {
-    set({ selectedSongId: songId, selectedDocumentId: null })
+    set((state) => ({
+      selectedSongId: songId,
+      selectedDocumentId: null,
+      recentSongIds: nextRecentSongIds(state.recentSongIds, state.songs, songId, false)
+    }))
   },
 
   setActiveMediaBin: (bin) => {
@@ -228,7 +273,12 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
       blackout: false,
       showLogo: false
     })
-    set({ liveState: updated, selectedSongId: song.id, selectedDocumentId: null })
+    set((state) => ({
+      liveState: updated,
+      selectedSongId: song.id,
+      selectedDocumentId: null,
+      recentSongIds: nextRecentSongIds(state.recentSongIds, state.songs, song.id, true)
+    }))
   },
 
   triggerAdHocSlide: async (title, current, next) => {
@@ -350,11 +400,12 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     const saved = input.id ? songs.find((s) => s.id === input.id) : songs[0]
     const temporarySongs = { ...get().temporarySongs }
     if (saved) delete temporarySongs[saved.id]
-    set({
+    set((state) => ({
       songs,
       temporarySongs,
-      selectedSongId: saved?.id ?? get().selectedSongId
-    })
+      selectedSongId: saved?.id ?? state.selectedSongId,
+      recentSongIds: saved ? nextRecentSongIds(state.recentSongIds, songs, saved.id, true) : state.recentSongIds
+    }))
     const { liveState, triggerSlide } = get()
     if (saved && liveState.activeSongId === saved.id && liveState.activeSlideGlobalIndex >= 0) {
       await triggerSlide(saved, liveState.activeSlideGlobalIndex)
@@ -377,7 +428,13 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
 
   addToService: async (itemType, targetId) => {
     const serviceItems = await window.nscApi.addServiceItem(itemType, targetId, get().activeServiceSet)
-    set({ serviceItems })
+    set((state) => ({
+      serviceItems,
+      recentSongIds:
+        itemType === 'song'
+          ? nextRecentSongIds(state.recentSongIds, state.songs, targetId, true)
+          : state.recentSongIds
+    }))
   },
 
   removeFromService: async (id) => {
