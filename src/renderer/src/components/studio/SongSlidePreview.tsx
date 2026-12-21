@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { memo, useMemo } from 'react'
 import { BilingualSlide, LivePresentationState, OutputProfile } from '@shared/types'
 import { ScaledMonitorFrame } from '../outputs/ScaledMonitorFrame'
 
@@ -16,13 +16,42 @@ export const SongSlidePreview: React.FC<{
   profile?: OutputProfile
   liveState: LivePresentationState
   className?: string
-}> = ({ slide, profile, liveState, className = 'w-full aspect-video' }) => (
-  <ScaledMonitorFrame
-    profile={{ ...(profile ?? FALLBACK_PROFILE), screenType: 'audience' }}
-    liveState={{ ...liveState, currentSlide: { ...slide, sectionId: 'preview', sectionLabel: 'Preview',
-      sectionType: 'Verse', globalIndex: 0 }, nextSlide: null, clearText: false,
-      blackout: false, showLogo: false, foregroundMedia: null, audienceMessage: '' }}
-    staticMedia
-    className={className}
-  />
-)
+}> = memo(({ slide, profile, liveState, className = 'w-full aspect-video' }) => {
+  const effectiveProfile = useMemo<OutputProfile>(
+    () => (profile ? (profile.screenType === 'audience' ? profile : { ...profile, screenType: 'audience' }) : FALLBACK_PROFILE),
+    [profile]
+  )
+  const previewState = useMemo<LivePresentationState>(
+    () => ({
+      ...liveState,
+      currentSlide: {
+        ...slide,
+        sectionId: 'preview',
+        sectionLabel: 'Preview',
+        sectionType: 'Verse',
+        globalIndex: 0
+      },
+      nextSlide: null,
+      clearText: false,
+      blackout: false,
+      showLogo: false,
+      foregroundMedia: null,
+      audienceMessage: ''
+    }),
+    [
+      slide,
+      liveState.activeBackground,
+      liveState.clearBackground,
+      liveState.logoMedia
+    ]
+  )
+
+  return (
+    <ScaledMonitorFrame
+      profile={effectiveProfile}
+      liveState={previewState}
+      staticMedia
+      className={className}
+    />
+  )
+})

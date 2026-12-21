@@ -302,6 +302,49 @@ app.whenReady().then(async () => {
         check(reorderedWorship[0].targetId===2 && reorderedWorship[1].targetId===1,'Move Up did not reorder Worship Night set');
         button('Event').click();await wait();
         check(document.body.textContent.includes('Event'),'Event set header missing');
+        // Verify AudienceCanvas staggered text & background transitions clean up outgoing layers cleanly (Next -> Prev).
+        const animProfile = { ...profile, transitionStyle: 'fade', transitionDurationMs: 220, bgTransitionDurationMs: 220 };
+        const bgOne = { id: 101, title: 'Bg 1', mediaType: 'atmosphere', url: 'rgb(17, 34, 51)', fitMode: 'cover', createdAt: '' };
+        const bgTwo = { id: 102, title: 'Bg 2', mediaType: 'atmosphere', url: 'rgb(68, 85, 102)', fitMode: 'cover', createdAt: '' };
+        const slideOne = { id: 's1', globalIndex: 0, primaryText: 'Alpha Verse', secondaryText: '' };
+        const slideTwo = { id: 's2', globalIndex: 1, primaryText: 'Beta Chorus', secondaryText: '' };
+        const waitMs = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+        root.render(<AudienceCanvas staticMedia={false} profile={animProfile}
+          liveState={{ ...state, currentSlide: slideOne, activeBackground: bgOne }} />);
+        await waitMs(80);
+        root.render(<AudienceCanvas staticMedia={false} profile={animProfile}
+          liveState={{ ...state, currentSlide: slideTwo, activeBackground: bgTwo }} />);
+        await waitMs(500);
+        check(document.body.textContent.includes('Beta Chorus'), 'Next slide text missing after transition');
+        check(!document.body.textContent.includes('Alpha Verse'), 'Previous slide text stuck after transition');
+        check(document.body.innerHTML.includes('rgb(68, 85, 102)') && !document.body.innerHTML.includes('rgb(17, 34, 51)'), 'Outgoing background stuck after transition');
+        root.render(<AudienceCanvas staticMedia={false} profile={animProfile}
+          liveState={{ ...state, currentSlide: slideOne, activeBackground: bgOne }} />);
+        await waitMs(500);
+        check(document.body.textContent.includes('Alpha Verse'), 'Previous slide text missing when going back');
+        check(!document.body.textContent.includes('Beta Chorus'), 'Next slide text stuck when going back');
+        check(document.body.innerHTML.includes('rgb(17, 34, 51)') && !document.body.innerHTML.includes('rgb(68, 85, 102)'), 'Outgoing background stuck when going back');
+
+        // Verify Worship Songs list displays at most 10 recent songs unfiltered, while Filter library searches all songs.
+        const fifteenSongs = Array.from({ length: 15 }, (_, idx) => song(idx + 1));
+        useStudioStore.setState({ songs: fifteenSongs, recentSongIds: [1,2,3,4,5,6,7,8,9,10], selectedSongId: 1 });
+        root.render(<OperatorStudioView />); await wait();
+        const recentList = document.querySelector('[data-testid="recent-song-list"]');
+        check(Boolean(recentList), 'recent-song-list container missing');
+        check(recentList.textContent.includes('Song 10') && !recentList.textContent.includes('Song 15'), 'Unfiltered library did not limit to 10 recent songs');
+        const filterInput = document.querySelector('input[placeholder="Filter library..."]');
+        const setInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setInputValue.call(filterInput, 'Song 15');
+        filterInput.dispatchEvent(new Event('input', { bubbles: true }));
+        await wait();
+        check(recentList.textContent.includes('Song 15'), 'Filter library did not search all songs in database');
+        useStudioStore.getState().selectSongForDeck(15);
+        setInputValue.call(filterInput, '');
+        filterInput.dispatchEvent(new Event('input', { bubbles: true }));
+        await wait();
+        check(recentList.textContent.includes('Song 15'), 'Newly chosen song did not appear in 10 recent songs');
+        check(!recentList.textContent.includes('Song 10'), 'Recent songs list exceeded 10 songs after adding Song 15');
+
         return { passed:true, presets:['top','center','bottom'], customNoticeClearance:true, alignment:true, width:true, spacing:true,
           customShortcuts:true, typingSuppression:true, modalSuppression:true, duplicateDetection:true, recordedBinding:true, previewApply:true };
       } catch(error) { return {error:error.message, stack:error.stack}; } };

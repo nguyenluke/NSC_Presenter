@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { LineOverflowMode, LivePresentationState, MediaAsset, OutputProfile, SlideCue, TextStyle } from '@shared/types'
 import { customTextGeometry, normalizeTextLayout } from '@shared/textLayout'
 import { textStyle } from '@shared/textStyle'
@@ -123,7 +123,7 @@ function MediaLayer({ asset, staticMedia = false }: { asset: MediaAsset | null; 
         key={asset.url}
         src={asset.url}
         autoPlay={!staticMedia}
-        preload={staticMedia ? 'metadata' : 'auto'}
+        preload={staticMedia ? 'none' : 'auto'}
         loop
         muted
         playsInline
@@ -138,6 +138,7 @@ function MediaLayer({ asset, staticMedia = false }: { asset: MediaAsset | null; 
       key={asset.url}
       src={asset.url}
       alt={asset.title}
+      decoding="async"
       className="absolute inset-0 w-full h-full"
       style={{ objectFit: asset.fitMode }}
     />
@@ -154,7 +155,7 @@ function assetSignature(asset: MediaAsset | null): string {
   return `${asset.id}:${asset.mediaType}:${asset.url}`
 }
 
-export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profile, staticMedia = false }) => {
+const AudienceCanvasInner: React.FC<AudienceCanvasProps> = ({ liveState, profile, staticMedia = false }) => {
   const noticeRef = useRef<HTMLDivElement>(null)
   const [noticeBottom, setNoticeBottom] = useState(0)
   const textRef = useRef<HTMLDivElement>(null)
@@ -201,7 +202,8 @@ export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profi
     }
     if (prev.visible && prev.slide) {
       setOutgoingSlide({ key: `${prev.key}-${Date.now()}`, slide: prev.slide })
-      const timer = setTimeout(() => setOutgoingSlide(null), dur)
+      const outMs = Math.max(60, Math.round(dur * 0.48))
+      const timer = setTimeout(() => setOutgoingSlide(null), outMs + 20)
       return () => clearTimeout(timer)
     }
     setOutgoingSlide(null)
@@ -211,7 +213,7 @@ export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profi
   const currentBg = liveState.activeBackground
   const currentBgKey = assetSignature(currentBg)
   const prevBgRef = useRef<{ key: string; asset: MediaAsset | null }>({ key: currentBgKey, asset: currentBg })
-  const [outgoingBg, setOutgoingBg] = useState<MediaAsset | null>(null)
+  const [outgoingBg, setOutgoingBg] = useState<{ key: string; asset: MediaAsset } | null>(null)
   const [bgFadeTick, setBgFadeTick] = useState(0)
 
   useEffect(() => {
@@ -222,10 +224,10 @@ export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profi
       setOutgoingBg(null)
       return
     }
+    setBgFadeTick((n) => n + 1)
     if (prev.asset) {
-      setOutgoingBg(prev.asset)
-      setBgFadeTick((n) => n + 1)
-      const timer = setTimeout(() => setOutgoingBg(null), behavior.bgTransitionDurationMs)
+      setOutgoingBg({ key: `${prev.key}-${Date.now()}`, asset: prev.asset })
+      const timer = setTimeout(() => setOutgoingBg(null), behavior.bgTransitionDurationMs + 30)
       return () => clearTimeout(timer)
     }
     setOutgoingBg(null)
@@ -260,6 +262,11 @@ export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profi
   const bgFadeMs = staticMedia ? 0 : behavior.bgTransitionDurationMs
   const boxWidthKey = `${profile.verticalAlign}:${layout.width}:${profile.primaryTextStyle?.stretch ?? 100}:${profile.secondaryTextStyle?.stretch ?? 100}`
 
+  // Staggered timing: outgoing text clears first while incoming text blooms in smoothly so lines never stick together.
+  const outTextMs = Math.max(60, Math.round(textFadeMs * 0.48))
+  const inTextDelayMs = outgoingSlide ? Math.round(textFadeMs * 0.32) : 0
+  const inTextMs = Math.max(60, textFadeMs - inTextDelayMs)
+
   const inAnimName =
     behavior.transitionStyle === 'slide-up'
       ? 'nscSlideInUp'
@@ -273,7 +280,12 @@ export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profi
         ? 'nscSlideOutZoom'
         : 'nscSlideOutFade'
 
-  const renderSlideText = (targetSlide: SlideCue, includeRef: boolean, animStyle?: React.CSSProperties): React.ReactElement => {
+  const renderSlideText = (
+    targetSlide: SlideCue,
+    includeRef: boolean,
+    animStyle?: React.CSSProperties,
+    animKey?: string | number
+  ): React.ReactElement => {
     const showPrimary = profile.languageMode === 'both' || profile.languageMode === 'primary'
     const showSecondary =
       Boolean(targetSlide.secondaryText?.trim()) &&
@@ -335,6 +347,7 @@ export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profi
     if (custom) {
       return (
         <div
+          key={animKey}
           ref={includeRef ? textRef : undefined}
           className="absolute flex flex-col overflow-hidden"
           style={{
@@ -353,6 +366,7 @@ export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profi
 
     return (
       <div
+        key={animKey}
         ref={includeRef ? textRef : undefined}
         className="w-full text-center space-y-7"
         style={animStyle}
@@ -370,7 +384,7 @@ export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profi
 
   return (
     <div className="relative w-[1920px] h-[1080px] bg-black overflow-hidden select-none">
-      {/* LAYER 1: Seamless Visual Design / Motion Loop Background with Configurable Fade & Effects */}
+      {/* LAYER 1: Seamless Visual Design / Motion Loop Background with Clean Crossfade */}
       <div
         className={`absolute inset-0 ${showBg ? 'opacity-100' : 'opacity-0'}`}
         style={{
@@ -380,17 +394,24 @@ export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profi
           transform: bgEffect.blur > 0 ? 'scale(1.04)' : undefined
         }}
       >
-        {outgoingBg && (
-          <div className="absolute inset-0">
-            <MediaLayer staticMedia={staticMedia} asset={outgoingBg} />
+        {outgoingBg && bgFadeMs > 0 && (
+          <div
+            key={outgoingBg.key}
+            className="absolute inset-0 z-10 pointer-events-none"
+            style={{
+              animation: `nscSlideOutFade ${bgFadeMs}ms ease-in-out forwards`,
+              willChange: 'opacity'
+            }}
+          >
+            <MediaLayer staticMedia={staticMedia} asset={outgoingBg.asset} />
           </div>
         )}
         <div
-          key={bgFadeTick > 0 ? `${currentBgKey}-${bgFadeTick}` : currentBgKey}
+          key={currentBgKey}
           className="absolute inset-0"
           style={
             bgFadeTick > 0 && bgFadeMs > 0
-              ? { animation: `nscSlideInFade ${bgFadeMs}ms ease-in-out both` }
+              ? { animation: `nscSlideInFade ${bgFadeMs}ms ease-in-out both`, willChange: 'opacity' }
               : undefined
           }
         >
@@ -423,7 +444,7 @@ export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profi
         <MediaLayer staticMedia={staticMedia} asset={liveState.foregroundMedia} />
       </div>
 
-      {/* LAYER 3 (Outgoing Slide Crossfade) */}
+      {/* LAYER 3 (Outgoing Slide Exit) */}
       {outgoingSlide && !staticMedia && textFadeMs > 0 && (
         <div
           key={outgoingSlide.key}
@@ -435,7 +456,8 @@ export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profi
           }`}
         >
           {renderSlideText(outgoingSlide.slide, false, {
-            animation: `${outAnimName} ${textFadeMs}ms ease-in-out forwards`
+            animation: `${outAnimName} ${outTextMs}ms ease-in forwards`,
+            willChange: 'opacity, transform'
           })}
         </div>
       )}
@@ -459,8 +481,12 @@ export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profi
             slide,
             true,
             slideTransitionToken > 0 && textFadeMs > 0 && !staticMedia
-              ? { animation: `${inAnimName} ${textFadeMs}ms ease-out both` }
-              : undefined
+              ? {
+                  animation: `${inAnimName} ${inTextMs}ms ease-out ${inTextDelayMs}ms both`,
+                  willChange: 'opacity, transform'
+                }
+              : undefined,
+            slideTransitionToken
           )}
       </div>
 
@@ -513,3 +539,21 @@ export const AudienceCanvas: React.FC<AudienceCanvasProps> = ({ liveState, profi
     </div>
   )
 }
+
+export const AudienceCanvas = memo(AudienceCanvasInner, (prev, next) => {
+  if (prev.staticMedia !== next.staticMedia) return false
+  if (prev.profile !== next.profile) return false
+  const a = prev.liveState
+  const b = next.liveState
+  return (
+    a.clearText === b.clearText &&
+    a.clearBackground === b.clearBackground &&
+    a.blackout === b.blackout &&
+    a.showLogo === b.showLogo &&
+    a.audienceMessage === b.audienceMessage &&
+    slideSignature(a.currentSlide) === slideSignature(b.currentSlide) &&
+    assetSignature(a.activeBackground) === assetSignature(b.activeBackground) &&
+    assetSignature(a.foregroundMedia) === assetSignature(b.foregroundMedia) &&
+    assetSignature(a.logoMedia) === assetSignature(b.logoMedia)
+  )
+})

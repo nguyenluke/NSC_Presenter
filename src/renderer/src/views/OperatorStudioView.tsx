@@ -79,6 +79,7 @@ export const OperatorStudioView: React.FC = () => {
     dismissDisplayAlert,
     storagePath,
     selectedSongId,
+    recentSongIds,
     selectedDocumentId,
     selectDocumentDeck,
     activeMediaBin,
@@ -293,13 +294,33 @@ export const OperatorStudioView: React.FC = () => {
 
   const filteredSongs = useMemo(() => {
     const q = libraryFilter.trim().toLowerCase()
-    if (!q) return songs
-    return songs.filter(
-      (s) =>
-        s.titlePrimary.toLowerCase().includes(q) ||
-        s.titleSecondary.toLowerCase().includes(q)
-    )
-  }, [songs, libraryFilter])
+    if (q) {
+      return songs.filter(
+        (s) =>
+          s.titlePrimary.toLowerCase().includes(q) ||
+          s.titleSecondary.toLowerCase().includes(q)
+      )
+    }
+    const byId = new Map(songs.map((s) => [s.id, s]))
+    const seen = new Set<number>()
+    const recent: Song[] = []
+    for (const id of recentSongIds ?? []) {
+      const match = byId.get(id)
+      if (match && !seen.has(id)) {
+        seen.add(id)
+        recent.push(match)
+        if (recent.length >= 10) return recent
+      }
+    }
+    for (const song of songs) {
+      if (!seen.has(song.id)) {
+        seen.add(song.id)
+        recent.push(song)
+        if (recent.length >= 10) break
+      }
+    }
+    return recent
+  }, [songs, recentSongIds, libraryFilter])
 
   const binAssets = useMemo(
     () => {
@@ -708,7 +729,7 @@ export const OperatorStudioView: React.FC = () => {
                     </span>
                     <div className="flex items-center gap-2">
                       <button title="Shared song library" aria-label="Open shared song library" onClick={() => setShowSharedLibrary(true)} className="text-blue-400 hover:text-blue-200"><Cloud className="w-3.5 h-3.5" /></button>
-                      <span className="text-[10px] text-zinc-400">{songs.length}</span>
+                      <span className="text-[10px] text-zinc-400" title={libraryFilter.trim() ? 'Matching songs out of total library' : 'Showing up to 10 most recent songs'}>{libraryFilter.trim() ? `${filteredSongs.length}/${songs.length}` : `Recent ${filteredSongs.length}/${songs.length}`}</span>
                     </div>
                   </div>
 
@@ -721,7 +742,7 @@ export const OperatorStudioView: React.FC = () => {
                     />
                   </div>
 
-                  <div className="flex-1 overflow-y-auto py-1">
+                  <div data-testid="recent-song-list" className="flex-1 overflow-y-auto py-1">
                     {filteredSongs.map((song) => {
                       const isSelected = selectedSong?.id === song.id
                       return (
