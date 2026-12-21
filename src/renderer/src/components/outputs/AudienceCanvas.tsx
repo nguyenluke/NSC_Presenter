@@ -105,7 +105,54 @@ const FittedLyricParagraph: React.FC<FittedLyricParagraphProps> = ({
   )
 }
 
-function MediaLayer({ asset, staticMedia = false }: { asset: MediaAsset | null; staticMedia?: boolean }): React.ReactElement | null {
+function isInstantAsset(asset: MediaAsset | null, staticMedia: boolean): boolean {
+  return staticMedia || !asset || asset.mediaType === 'atmosphere'
+}
+
+interface BgTransitionState {
+  renderedKey: string
+  activeSlot: 0 | 1
+  outgoingSlot: (0 | 1) | null
+  slots: [MediaAsset | null, MediaAsset | null]
+  incomingReady: boolean
+  fading: boolean
+}
+
+function MediaLayer({
+  asset,
+  staticMedia = false,
+  onReady
+}: {
+  asset: MediaAsset | null
+  staticMedia?: boolean
+  onReady?: () => void
+}): React.ReactElement | null {
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const imgRef = useRef<HTMLImageElement>(null)
+  const onReadyRef = useRef(onReady)
+  onReadyRef.current = onReady
+
+  useEffect(() => {
+    if (staticMedia || !asset || !onReadyRef.current) return
+    if (asset.mediaType === 'atmosphere') {
+      onReadyRef.current()
+      return
+    }
+    if (asset.mediaType === 'video') {
+      const el = videoRef.current
+      if (el && el.readyState >= 2) onReadyRef.current()
+      return
+    }
+    const el = imgRef.current
+    if (el && el.complete && el.naturalWidth > 0) {
+      if (typeof el.decode === 'function') {
+        el.decode().catch(() => undefined).finally(() => onReadyRef.current?.())
+      } else {
+        onReadyRef.current()
+      }
+    }
+  }, [asset?.url, asset?.mediaType, staticMedia])
+
   if (!asset) return null
 
   if (asset.mediaType === 'atmosphere') {
@@ -120,6 +167,7 @@ function MediaLayer({ asset, staticMedia = false }: { asset: MediaAsset | null; 
   if (asset.mediaType === 'video') {
     return (
       <video
+        ref={videoRef}
         key={asset.url}
         src={asset.url}
         autoPlay={!staticMedia}
@@ -127,18 +175,34 @@ function MediaLayer({ asset, staticMedia = false }: { asset: MediaAsset | null; 
         loop
         muted
         playsInline
+        onLoadedData={() => onReadyRef.current?.()}
+        onCanPlay={() => onReadyRef.current?.()}
+        onError={() => onReadyRef.current?.()}
         className="absolute inset-0 w-full h-full"
         style={{ objectFit: asset.fitMode }}
       />
     )
   }
 
+  const handleImageLoad = (): void => {
+    if (!onReadyRef.current) return
+    const el = imgRef.current
+    if (el && typeof el.decode === 'function') {
+      el.decode().catch(() => undefined).finally(() => onReadyRef.current?.())
+    } else {
+      onReadyRef.current()
+    }
+  }
+
   return (
     <img
+      ref={imgRef}
       key={asset.url}
       src={asset.url}
       alt={asset.title}
       decoding="async"
+      onLoad={handleImageLoad}
+      onError={() => onReadyRef.current?.()}
       className="absolute inset-0 w-full h-full"
       style={{ objectFit: asset.fitMode }}
     />
@@ -212,27 +276,103 @@ const AudienceCanvasInner: React.FC<AudienceCanvasProps> = ({ liveState, profile
 
   const currentBg = liveState.activeBackground
   const currentBgKey = assetSignature(currentBg)
-  const prevBgRef = useRef<{ key: string; asset: MediaAsset | null }>({ key: currentBgKey, asset: currentBg })
-  const [outgoingBg, setOutgoingBg] = useState<{ key: string; asset: MediaAsset } | null>(null)
-  const [bgFadeTick, setBgFadeTick] = useState(0)
+  const bgFadeMs = staticMedia ? 0 : behavior.bgTransitionDurationMs
+
+  // Two-slot A/B background switcher: keeps the outgoing <video>/<img> DOM node mounted at opacity 1
+  // on top while the incoming asset loads/decodes underneath, then fades only the top slot 1 -> 0.
+  const [bgState, setBgState] = useState<BgTransitionState>(() => ({
+    renderedKey: currentBgKey,
+    activeSlot: 0,
+    outgoingSlot: null,
+    slots: [currentBg, null],
+    incomingReady: true,
+    fading: false
+  }))
+
+  if (bgState.renderedKey !== currentBgKey) {
+    if (staticMedia || bgFadeMs <= 0) {
+      setBgState({
+        renderedKey: currentBgKey,
+        activeSlot: 0,
+        outgoingSlot: null,
+        slots: [currentBg, null],
+        incomingReady: true,
+        fading: false
+      })
+    } else if (bgState.outgoingSlot !== null && !bgState.fading) {
+      // Previous incoming background hasn't finished loading yet; keep visible outgoing slot untouched on top.
+      const nextSlots: [MediaAsset | null, MediaAsset | null] = [...bgState.slots] as [MediaAsset | null, MediaAsset | null]
+      nextSlots[bgState.activeSlot] = currentBg
+      const ready = isInstantAsset(currentBg, staticMedia)
+      setBgState({
+        ...bgState,
+        renderedKey: currentBgKey,
+        slots: nextSlots,
+        incomingReady: ready,
+        fading: ready
+      })
+    } else {
+      const prevVisibleSlot = bgState.activeSlot
+      const prevVisibleAsset = bgState.slots[prevVisibleSlot]
+      const nextActiveSlot: 0 | 1 = prevVisibleSlot === 0 ? 1 : 0
+      const ready = isInstantAsset(currentBg, staticMedia)
+      if (!prevVisibleAsset) {
+        setBgState({
+          renderedKey: currentBgKey,
+          activeSlot: nextActiveSlot,
+          outgoingSlot: null,
+          slots: nextActiveSlot === 0 ? [currentBg, null] : [null, currentBg],
+          incomingReady: true,
+          fading: false
+        })
+      } else {
+        setBgState({
+          renderedKey: currentBgKey,
+          activeSlot: nextActiveSlot,
+          outgoingSlot: prevVisibleSlot,
+          slots: nextActiveSlot === 0 ? [currentBg, prevVisibleAsset] : [prevVisibleAsset, currentBg],
+          incomingReady: ready,
+          fading: ready
+        })
+      }
+    }
+  }
 
   useEffect(() => {
-    const prev = prevBgRef.current
-    const changed = prev.key !== currentBgKey
-    prevBgRef.current = { key: currentBgKey, asset: currentBg }
-    if (staticMedia || !changed || behavior.bgTransitionDurationMs <= 0) {
-      setOutgoingBg(null)
-      return
-    }
-    setBgFadeTick((n) => n + 1)
-    if (prev.asset) {
-      setOutgoingBg({ key: `${prev.key}-${Date.now()}`, asset: prev.asset })
-      const timer = setTimeout(() => setOutgoingBg(null), behavior.bgTransitionDurationMs + 30)
-      return () => clearTimeout(timer)
-    }
-    setOutgoingBg(null)
-    return undefined
-  }, [currentBgKey, staticMedia, behavior.bgTransitionDurationMs, currentBg])
+    if (bgState.incomingReady) return
+    const targetKey = bgState.renderedKey
+    const fallbackTimer = setTimeout(() => {
+      setBgState((prev) =>
+        prev.renderedKey === targetKey && !prev.incomingReady
+          ? { ...prev, incomingReady: true, fading: prev.outgoingSlot !== null }
+          : prev
+      )
+    }, 800)
+    return () => clearTimeout(fallbackTimer)
+  }, [bgState.incomingReady, bgState.renderedKey])
+
+  useEffect(() => {
+    if (!bgState.fading || bgState.outgoingSlot === null) return
+    const targetKey = bgState.renderedKey
+    const outIdx = bgState.outgoingSlot
+    const timer = setTimeout(() => {
+      setBgState((prev) => {
+        if (prev.renderedKey !== targetKey || prev.outgoingSlot !== outIdx) return prev
+        const nextSlots: [MediaAsset | null, MediaAsset | null] = [...prev.slots] as [MediaAsset | null, MediaAsset | null]
+        nextSlots[outIdx] = null
+        return { ...prev, outgoingSlot: null, fading: false, slots: nextSlots }
+      })
+    }, bgFadeMs + 30)
+    return () => clearTimeout(timer)
+  }, [bgState.fading, bgState.outgoingSlot, bgState.renderedKey, bgFadeMs])
+
+  const markIncomingBgReady = (expectedKey: string): void => {
+    setBgState((prev) =>
+      prev.renderedKey === expectedKey && !prev.incomingReady
+        ? { ...prev, incomingReady: true, fading: prev.outgoingSlot !== null }
+        : prev
+    )
+  }
 
   useLayoutEffect(() => {
     if (profile.verticalAlign !== 'custom') return
@@ -259,7 +399,6 @@ const AudienceCanvasInner: React.FC<AudienceCanvasProps> = ({ liveState, profile
   const layout = normalizeTextLayout(profile.customTextLayout)
   const geometry = customTextGeometry(layout, textHeight, noticeBottom)
   const textFadeMs = staticMedia || behavior.transitionStyle === 'cut' ? 0 : behavior.transitionDurationMs
-  const bgFadeMs = staticMedia ? 0 : behavior.bgTransitionDurationMs
   const boxWidthKey = `${profile.verticalAlign}:${layout.width}:${profile.primaryTextStyle?.stretch ?? 100}:${profile.secondaryTextStyle?.stretch ?? 100}`
 
   // Staggered timing: outgoing text clears first while incoming text blooms in smoothly so lines never stick together.
@@ -394,29 +533,31 @@ const AudienceCanvasInner: React.FC<AudienceCanvasProps> = ({ liveState, profile
           transform: bgEffect.blur > 0 ? 'scale(1.04)' : undefined
         }}
       >
-        {outgoingBg && bgFadeMs > 0 && (
-          <div
-            key={outgoingBg.key}
-            className="absolute inset-0 z-10 pointer-events-none"
-            style={{
-              animation: `nscSlideOutFade ${bgFadeMs}ms ease-in-out forwards`,
-              willChange: 'opacity'
-            }}
-          >
-            <MediaLayer staticMedia={staticMedia} asset={outgoingBg.asset} />
-          </div>
-        )}
-        <div
-          key={currentBgKey}
-          className="absolute inset-0"
-          style={
-            bgFadeTick > 0 && bgFadeMs > 0
-              ? { animation: `nscSlideInFade ${bgFadeMs}ms ease-in-out both`, willChange: 'opacity' }
-              : undefined
-          }
-        >
-          <MediaLayer staticMedia={staticMedia} asset={liveState.activeBackground} />
-        </div>
+        {[0, 1].map((slotIdx) => {
+          const idx = slotIdx as 0 | 1
+          const asset = bgState.slots[idx]
+          const isOutgoing = bgState.outgoingSlot === idx
+          const isActive = bgState.activeSlot === idx
+          if (!asset || (!isOutgoing && !isActive)) return null
+          return (
+            <div
+              key={`bg-slot-${idx}`}
+              data-bg-slot={isOutgoing ? 'outgoing' : 'active'}
+              className={`absolute inset-0 ${isOutgoing ? 'z-10 pointer-events-none' : 'z-0'}`}
+              style={
+                isOutgoing && bgState.fading && bgFadeMs > 0
+                  ? { animation: `nscSlideOutFade ${bgFadeMs}ms ease-in-out forwards`, willChange: 'opacity' }
+                  : undefined
+              }
+            >
+              <MediaLayer
+                staticMedia={staticMedia}
+                asset={asset}
+                onReady={isActive && !bgState.incomingReady ? () => markIncomingBgReady(bgState.renderedKey) : undefined}
+              />
+            </div>
+          )
+        })}
       </div>
 
       {/* LAYER 2A: Readability Scrim */}

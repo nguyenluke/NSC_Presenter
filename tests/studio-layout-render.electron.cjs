@@ -314,6 +314,11 @@ app.whenReady().then(async () => {
         await waitMs(80);
         root.render(<AudienceCanvas staticMedia={false} profile={animProfile}
           liveState={{ ...state, currentSlide: slideTwo, activeBackground: bgTwo }} />);
+        await waitMs(20);
+        const activeBgEl = document.querySelector('[data-bg-slot="active"]');
+        const outgoingBgEl = document.querySelector('[data-bg-slot="outgoing"]');
+        check(Boolean(activeBgEl) && Boolean(outgoingBgEl), 'Two-slot background layers missing mid-switch');
+        check(getComputedStyle(activeBgEl).opacity === '1', 'Incoming background dipped below opacity 1 (black glitch)');
         await waitMs(500);
         check(document.body.textContent.includes('Beta Chorus'), 'Next slide text missing after transition');
         check(!document.body.textContent.includes('Alpha Verse'), 'Previous slide text stuck after transition');
@@ -324,6 +329,11 @@ app.whenReady().then(async () => {
         check(document.body.textContent.includes('Alpha Verse'), 'Previous slide text missing when going back');
         check(!document.body.textContent.includes('Beta Chorus'), 'Next slide text stuck when going back');
         check(document.body.innerHTML.includes('rgb(17, 34, 51)') && !document.body.innerHTML.includes('rgb(68, 85, 102)'), 'Outgoing background stuck when going back');
+        const bgImg = { id: 103, title: 'Bg Img', mediaType: 'image', url: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"><rect width="16" height="9" fill="%23336699"/></svg>', fitMode: 'cover', createdAt: '' };
+        root.render(<AudienceCanvas staticMedia={false} profile={animProfile}
+          liveState={{ ...state, currentSlide: slideTwo, activeBackground: bgImg }} />);
+        await waitMs(500);
+        check(document.body.innerHTML.includes('data:image/svg+xml') && !document.body.innerHTML.includes('rgb(17, 34, 51)'), 'Image background transition did not complete cleanly');
 
         // Verify Worship Songs list displays at most 10 recent songs unfiltered, while Filter library searches all songs.
         const fifteenSongs = Array.from({ length: 15 }, (_, idx) => song(idx + 1));
