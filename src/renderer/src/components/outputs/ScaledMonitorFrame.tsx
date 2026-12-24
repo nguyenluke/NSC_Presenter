@@ -8,13 +8,19 @@ interface ScaledMonitorFrameProps {
   profile: OutputProfile
   className?: string
   staticMedia?: boolean
+  allowForegroundAudio?: boolean
+  onForegroundVideoProgress?: (currentSeconds: number, durationSeconds: number) => void
+  onForegroundVideoEnded?: () => void
 }
 
 export const ScaledMonitorFrame: React.FC<ScaledMonitorFrameProps> = ({
   liveState,
   profile,
   className = '',
-  staticMedia = false
+  staticMedia = false,
+  allowForegroundAudio = false,
+  onForegroundVideoProgress,
+  onForegroundVideoEnded
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [scale, setScale] = useState(0.2)
@@ -56,7 +62,14 @@ export const ScaledMonitorFrame: React.FC<ScaledMonitorFrameProps> = ({
         {profile.screenType === 'stage' ? (
           <StageMonitorCanvas liveState={liveState} profile={profile} />
         ) : (
-          <AudienceCanvas liveState={liveState} profile={profile} staticMedia={staticMedia} />
+          <AudienceCanvas
+            liveState={liveState}
+            profile={profile}
+            staticMedia={staticMedia}
+            allowForegroundAudio={allowForegroundAudio}
+            onForegroundVideoProgress={onForegroundVideoProgress}
+            onForegroundVideoEnded={onForegroundVideoEnded}
+          />
         )}
       </div>
     </div>

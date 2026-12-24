@@ -42,7 +42,17 @@ export interface SongInput {
   arrangement: string[]
 }
 
-export type MediaBin = 'Worship Designs' | 'Motion Loops' | 'Sermon & Events' | 'Logos'
+export type MediaBin = 'Worship Designs' | 'Motion Loops' | 'Videos' | 'Sermon & Events' | 'Logos'
+
+export interface VideoPlaybackState {
+  playing: boolean
+  loop: boolean
+  muted: boolean
+  volume: number
+  positionSeconds: number
+  seekToken: number
+  updatedAt: number
+}
 
 export interface MediaStorageStatus {
   directory: string
@@ -190,6 +200,7 @@ export interface LivePresentationState {
   nextSlide: SlideCue | null
   activeBackground: MediaAsset | null
   foregroundMedia: MediaAsset | null
+  videoPlayback?: VideoPlaybackState
   clearText: boolean
   clearBackground: boolean
   blackout: boolean
@@ -211,5 +222,6 @@ export interface InitialBootstrapPayload {
   outputProfiles: OutputProfile[]
   displays: DisplayInfo[]
   liveState: LivePresentationState
+  foregroundAudioProfileId?: string | null
   storagePath: string
 }

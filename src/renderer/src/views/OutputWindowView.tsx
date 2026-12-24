@@ -3,7 +3,7 @@ import { ScaledMonitorFrame } from '../components/outputs/ScaledMonitorFrame'
 import { useStudioStore } from '../store/useStudioStore'
 
 export const OutputWindowView: React.FC<{ profileId: string }> = ({ profileId }) => {
-  const { initialized, bootstrap, liveState, outputProfiles } = useStudioStore()
+  const { initialized, bootstrap, liveState, outputProfiles, foregroundAudioProfileId } = useStudioStore()
 
   useEffect(() => {
     if (!initialized) {
@@ -16,7 +16,17 @@ export const OutputWindowView: React.FC<{ profileId: string }> = ({ profileId })
     return <div className="w-screen h-screen bg-black" />
   }
 
-  return <ScaledMonitorFrame liveState={liveState} profile={profile} className="w-screen h-screen" />
+  // Only the first actually-open Audience output produces foreground video sound so multi-screen setups never echo.
+  const allowForegroundAudio = foregroundAudioProfileId === profile.id
+
+  return (
+    <ScaledMonitorFrame
+      liveState={liveState}
+      profile={profile}
+      allowForegroundAudio={allowForegroundAudio}
+      className="w-screen h-screen"
+    />
+  )
 }
 
 export const IdentifyBadgeView: React.FC<{ num: string; label: string }> = ({ num, label }) => {
