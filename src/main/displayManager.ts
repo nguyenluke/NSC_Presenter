@@ -19,6 +19,7 @@ export class DisplayRouter {
   private onDisplaysChanged?: (displays: DisplayInfo[]) => void
   private onEmergencyDisableProfile?: (profileId: string) => void
   private onOutputKeyDown?: (input: KeyInput) => void
+  private onOutputClosed?: () => void
 
   constructor(
     preloadPath: string,
@@ -30,6 +31,10 @@ export class DisplayRouter {
     this.onDisplaysChanged = onDisplaysChanged
     this.onEmergencyDisableProfile = onEmergencyDisableProfile
     this.onOutputKeyDown = onOutputKeyDown
+  }
+
+  public setOnOutputClosed(callback: () => void): void {
+    this.onOutputClosed = callback
   }
 
   public attachHotplugListeners(): void {
@@ -162,11 +167,16 @@ export class DisplayRouter {
 
         win.webContents.on('did-finish-load', () => {
           if (!win.isDestroyed()) {
-            win.webContents.send('nsc:state-sync', { liveState, outputProfiles: profiles })
+            win.webContents.send('nsc:state-sync', {
+              liveState,
+              outputProfiles: profiles,
+              foregroundAudioProfileId: this.getForegroundAudioProfileId(profiles)
+            })
           }
         })
 
         win.on('closed', () => {
+          setTimeout(() => this.onOutputClosed?.(), 0)
           this.outputWindows.delete(profile.id)
         })
 
@@ -209,12 +219,21 @@ export class DisplayRouter {
     this.broadcast(liveState, profiles, operatorWindow)
   }
 
+  public getForegroundAudioProfileId(profiles: OutputProfile[]): string | null {
+    for (const profile of profiles) {
+      if (profile.screenType !== 'audience' || !profile.enabled) continue
+      const win = this.outputWindows.get(profile.id)
+      if (win && !win.isDestroyed()) return profile.id
+    }
+    return null
+  }
+
   public broadcast(
     liveState: LivePresentationState,
     outputProfiles: OutputProfile[],
     operatorWindow: BrowserWindow | null
   ): void {
-    const payload = { liveState, outputProfiles }
+    const payload = { liveState, outputProfiles, foregroundAudioProfileId: this.getForegroundAudioProfileId(outputProfiles) }
     if (operatorWindow && !operatorWindow.isDestroyed()) {
       operatorWindow.webContents.send('nsc:state-sync', payload)
     }

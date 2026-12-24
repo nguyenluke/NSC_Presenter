@@ -28,6 +28,7 @@ import {
   Pause,
   Play,
   Plus,
+  Repeat,
   RotateCcw,
   Search,
   Sliders,
@@ -35,6 +36,7 @@ import {
   Tv,
   Type,
   Volume2,
+  VolumeX,
   X
 } from 'lucide-react'
 import { MediaBin, OutputProfile, SERVICE_SETS, Song } from '@shared/types'
@@ -59,7 +61,15 @@ import { ReflowEditorView } from '../components/studio/ReflowEditorView'
 import { getProPresenterBarColor, SongEditorView } from '../components/studio/SongEditorView'
 import { flattenSongSlides, songSectionEntries, useStudioStore } from '../store/useStudioStore'
 
-const MEDIA_BINS: MediaBin[] = ['Worship Designs', 'Motion Loops', 'Sermon & Events', 'Logos']
+const MEDIA_BINS: MediaBin[] = ['Worship Designs', 'Motion Loops', 'Videos', 'Sermon & Events', 'Logos']
+
+function formatVideoTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00'
+  const whole = Math.floor(seconds)
+  const mins = Math.floor(whole / 60)
+  const secs = whole % 60
+  return `${mins}:${secs.toString().padStart(2, '0')}`
+}
 
 type CenterMode = 'show' | 'edit' | 'reflow' | 'bible'
 type ShowControlDrawer = 'audio' | 'timers' | 'messages' | 'stage' | 'keys'
@@ -81,6 +91,7 @@ export const OperatorStudioView: React.FC = () => {
     selectedSongId,
     recentSongIds,
     selectedDocumentId,
+    foregroundAudioProfileId,
     selectDocumentDeck,
     activeMediaBin,
     activeServiceSet,
@@ -94,6 +105,8 @@ export const OperatorStudioView: React.FC = () => {
     jumpToSectionNumber,
     triggerBackgroundMedia,
     triggerForegroundGraphic,
+    triggerForegroundVideo,
+    updateVideoPlayback,
     updateLiveFlags,
     saveSong,
     useSongTemporarily,
@@ -159,6 +172,66 @@ export const OperatorStudioView: React.FC = () => {
   const [showThemePopover, setShowThemePopover] = useState(false)
   const [showDisplayMatrix, setShowDisplayMatrix] = useState(false)
   const [mediaBinOpen, setMediaBinOpen] = useState(true)
+  const [videoProgress, setVideoProgress] = useState<{ current: number; duration: number }>({ current: 0, duration: 0 })
+  const foregroundFallbackVideoRef = useRef<HTMLVideoElement | null>(null)
+  const fallbackSeekRef = useRef<number>(-1)
+
+  const foregroundVideoAsset = liveState.foregroundMedia?.mediaType === 'video' ? liveState.foregroundMedia : null
+  const videoPlayback = liveState.videoPlayback ?? {
+    playing: true,
+    loop: false,
+    muted: false,
+    volume: 1,
+    positionSeconds: 0,
+    seekToken: 0,
+    updatedAt: 0
+  }
+
+  useEffect(() => {
+    setVideoProgress({ current: 0, duration: 0 })
+    fallbackSeekRef.current = -1
+  }, [foregroundVideoAsset?.id, foregroundVideoAsset?.url])
+
+  useEffect(() => {
+    const el = foregroundFallbackVideoRef.current
+    if (!el || !foregroundVideoAsset) return
+    el.loop = videoPlayback.loop
+    el.volume = Math.max(0, Math.min(1, videoPlayback.volume))
+    el.muted = liveState.blackout || liveState.showLogo || videoPlayback.muted
+    if (fallbackSeekRef.current !== videoPlayback.seekToken) {
+      fallbackSeekRef.current = videoPlayback.seekToken
+      try {
+        el.currentTime = Math.max(0, videoPlayback.positionSeconds || 0)
+      } catch {
+        // Ignore before metadata load.
+      }
+    }
+    if (liveState.blackout || liveState.showLogo || !videoPlayback.playing) el.pause()
+    else void el.play().catch(() => undefined)
+  }, [
+    foregroundVideoAsset?.url,
+    liveState.blackout,
+    liveState.showLogo,
+    videoPlayback.playing,
+    videoPlayback.loop,
+    videoPlayback.muted,
+    videoPlayback.volume,
+    videoPlayback.positionSeconds,
+    videoPlayback.seekToken
+  ])
+
+  const handleForegroundVideoProgress = (current: number, duration: number): void => {
+    setVideoProgress((prev) => {
+      if (Math.abs(prev.current - current) < 0.2 && Math.abs(prev.duration - duration) < 0.2) return prev
+      return { current, duration }
+    })
+  }
+
+  const handleForegroundVideoEnded = (): void => {
+    if (!videoPlayback.loop && videoPlayback.playing) {
+      void updateVideoPlayback({ playing: false, positionSeconds: videoProgress.duration || videoProgress.current })
+    }
+  }
 
   // 2. ProPresenter Slide Grid & Filter States
   const [libraryFilter, setLibraryFilter] = useState('')
@@ -273,6 +346,7 @@ export const OperatorStudioView: React.FC = () => {
     showAudioOverlay,
     visualImportBusy,
     selectedDocumentId,
+    foregroundAudioProfileId,
     shortcutBindings,
     showTextPopover,
     showThemePopover,
@@ -346,6 +420,7 @@ export const OperatorStudioView: React.FC = () => {
     outputProfiles[0]
 
   const isAudienceOn = audienceProfiles.some((p) => p.enabled)
+  const operatorOwnsForegroundAudio = foregroundAudioProfileId === null
   const isStageOn = stageProfiles.some((p) => p.enabled)
 
   // Active Layer Indicator States
@@ -880,7 +955,8 @@ export const OperatorStudioView: React.FC = () => {
                           onClick={() => {
                             if (song) selectSongForDeck(song.id)
                             else if (asset) {
-                              if (asset.bin === 'Sermon & Events') triggerForegroundGraphic(asset)
+                              if (asset.bin === 'Videos' || asset.mediaType === 'video') triggerForegroundVideo(asset)
+                              else if (asset.bin === 'Sermon & Events') triggerForegroundGraphic(asset)
                               else triggerBackgroundMedia(asset)
                             }
                           }}
@@ -904,7 +980,11 @@ export const OperatorStudioView: React.FC = () => {
                             {song ? (
                               <Music2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                             ) : (
-                              <ImageIcon className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                              asset?.bin === 'Videos' || asset?.mediaType === 'video' ? (
+                                <Film className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                              ) : (
+                                <ImageIcon className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                              )
                             )}
                             <span className="truncate font-medium">
                               {song ? song.titlePrimary : asset?.title}
@@ -1146,10 +1226,10 @@ export const OperatorStudioView: React.FC = () => {
                 </>}
                 {/* MEDIA BIN */}
                 {mediaBinOpen && (
-                  <section className="studio-media-bin h-48 bg-[#1e1f23] border-t border-[#111214] flex min-h-0 shrink-0">
-                    <div className="w-48 bg-[#232428] border-r border-[#141517] flex flex-col justify-between shrink-0">
+                  <section className="studio-media-bin h-56 bg-[#1e1f23] border-t border-[#111214] flex min-h-0 shrink-0 overflow-hidden">
+                    <div className="w-48 bg-[#232428] border-r border-[#141517] flex flex-col justify-between min-h-0 shrink-0">
                       <div>
-                        <div className="px-3 py-1.5 bg-[#2b2d31] border-b border-[#191a1d] text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                        <div className="px-3 py-1 bg-[#2b2d31] border-b border-[#191a1d] text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                           Media Bin
                         </div>
                         <div className="py-1">
@@ -1157,20 +1237,24 @@ export const OperatorStudioView: React.FC = () => {
                             <button
                               key={bin}
                               onClick={() => setActiveMediaBin(bin)}
-                              className={`w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 ${
+                              className={`w-full px-3 py-1 text-left text-xs flex items-center gap-2 ${
                                 activeMediaBin === bin
                                   ? 'bg-[#2563eb] text-white font-semibold'
                                   : 'text-zinc-300 hover:bg-[#2d2f35]'
                               }`}
                             >
-                              <Folder className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                              {bin === 'Videos' ? (
+                                <Film className="w-3.5 h-3.5 shrink-0 opacity-90" />
+                              ) : (
+                                <Folder className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                              )}
                               <span className="truncate">{bin}</span>
                             </button>
                           ))}
                         </div>
                       </div>
 
-                      <div className="p-2 border-t border-[#191a1d] space-y-1">
+                      <div className="p-1.5 border-t border-[#191a1d] space-y-1 shrink-0">
                         <button
                           disabled={visualImportBusy}
                           onClick={async () => {
@@ -1182,7 +1266,7 @@ export const OperatorStudioView: React.FC = () => {
                           className="w-full py-1.5 px-2.5 rounded bg-[#32353e] hover:bg-[#3e424d] text-xs font-semibold text-white flex items-center justify-center gap-1.5"
                         >
                           <FolderPlus className="w-3.5 h-3.5 text-cyan-400" />
-                          {visualImportBusy ? 'Importing…' : '+ Import Media'}
+                          {visualImportBusy ? 'Importing…' : activeMediaBin === 'Videos' ? '+ Import Video' : '+ Import Media'}
                         </button>
                         <button onClick={() => setShowMediaStorage(true)}
                           className="w-full py-1 px-2.5 rounded hover:bg-[#32353e] text-[11px] text-zinc-400 flex items-center justify-center gap-1.5">
@@ -1194,18 +1278,105 @@ export const OperatorStudioView: React.FC = () => {
                     <div className="flex-1 flex flex-col min-w-0">
                       {visualImportBusy && <p role="status" className="px-3 py-1 text-xs text-cyan-300">{visualImportMessage}</p>}
                       {visualImportError && <p role="alert" className="px-3 py-1 text-xs text-red-300">{visualImportError}</p>}
+                      {activeMediaBin === 'Videos' && (
+                        <div data-testid="videos-transport-bar" className="px-3 py-1.5 bg-[#25272d] border-b border-[#32353e] flex items-center gap-2.5 text-xs">
+                          {foregroundVideoAsset ? (
+                            <>
+                              <span className="text-[11px] font-semibold text-emerald-300 truncate max-w-[140px]" title={foregroundVideoAsset.title}>
+                                {foregroundVideoAsset.title}
+                              </span>
+                              <button
+                                aria-label={videoPlayback.playing ? 'Pause live video' : 'Play live video'}
+                                onClick={() => void updateVideoPlayback({ playing: !videoPlayback.playing, positionSeconds: videoProgress.current })}
+                                className="px-2 py-1 rounded bg-[#2563eb] hover:bg-blue-500 text-white font-semibold flex items-center gap-1 shrink-0"
+                              >
+                                {videoPlayback.playing ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                                {videoPlayback.playing ? 'Pause' : 'Play'}
+                              </button>
+                              <button
+                                aria-label="Restart live video"
+                                title="Restart video from beginning"
+                                onClick={() => void updateVideoPlayback({ playing: true, positionSeconds: 0, seekToken: Date.now() })}
+                                className="p-1 rounded bg-[#32353e] hover:bg-[#3f434e] text-zinc-200 shrink-0"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                              </button>
+                              <input
+                                type="range"
+                                aria-label="Seek live video"
+                                min={0}
+                                max={Math.max(1, videoProgress.duration || 1)}
+                                step={0.5}
+                                value={Math.min(videoProgress.current, Math.max(1, videoProgress.duration || 1))}
+                                onChange={(e) => {
+                                  const nextPos = Number(e.target.value)
+                                  setVideoProgress((prev) => ({ ...prev, current: nextPos }))
+                                  void updateVideoPlayback({ positionSeconds: nextPos, seekToken: Date.now() })
+                                }}
+                                className="flex-1 min-w-[80px] accent-blue-500 cursor-pointer"
+                              />
+                              <span className="text-[10px] font-mono text-zinc-300 shrink-0">
+                                {formatVideoTime(videoProgress.current)} / {formatVideoTime(videoProgress.duration)}
+                              </span>
+                              <button
+                                aria-label={videoPlayback.muted ? 'Unmute live video' : 'Mute live video'}
+                                onClick={() => void updateVideoPlayback({ muted: !videoPlayback.muted })}
+                                className={`p-1 rounded shrink-0 ${videoPlayback.muted ? 'bg-red-600/80 text-white' : 'bg-[#32353e] text-zinc-200 hover:bg-[#3f434e]'}`}
+                              >
+                                {videoPlayback.muted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                              </button>
+                              <input
+                                type="range"
+                                aria-label="Live video volume"
+                                min={0}
+                                max={100}
+                                value={Math.round((videoPlayback.muted ? 0 : videoPlayback.volume) * 100)}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value) / 100
+                                  void updateVideoPlayback({ volume: v, muted: v === 0 })
+                                }}
+                                className="w-16 accent-emerald-400 cursor-pointer shrink-0"
+                              />
+                              <button
+                                aria-label="Toggle live video loop"
+                                onClick={() => void updateVideoPlayback({ loop: !videoPlayback.loop })}
+                                className={`px-2 py-1 rounded text-[10px] font-semibold flex items-center gap-1 shrink-0 ${
+                                  videoPlayback.loop ? 'bg-emerald-600 text-white' : 'bg-[#32353e] text-zinc-300 hover:bg-[#3f434e]'
+                                }`}
+                              >
+                                <Repeat className="w-3 h-3" />
+                                {videoPlayback.loop ? 'Loop' : 'Once'}
+                              </button>
+                              <button
+                                aria-label="Stop live video"
+                                onClick={() => void updateLiveFlags({ foregroundMedia: null })}
+                                className="px-2 py-1 rounded bg-red-600/90 hover:bg-red-500 text-white text-[10px] font-bold flex items-center gap-1 shrink-0"
+                              >
+                                <Square className="w-2.5 h-2.5" />
+                                Stop
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-[11px] text-zinc-300">
+                              Videos project full-screen <strong className="text-emerald-300">with sound</strong>. Background <em>Motion Loops</em> stay muted behind lyrics.
+                            </span>
+                          )}
+                        </div>
+                      )}
                       {activeMediaBin === 'Sermon & Events' && <div className="px-3 py-1 border-b border-[#32353e]">
                         <button onClick={() => setShowDocumentImport(true)} className="text-xs font-semibold text-cyan-300">Import PDF / PowerPoint</button>
                       </div>}
                       <div className="flex-1 overflow-y-auto p-3">
                         {binAssets.length === 0 ? (
                           <div className="h-full border border-dashed border-[#343741] rounded flex items-center justify-center text-xs text-zinc-400">
-                            Click &quot;+ Import Media&quot; to add images, videos, PDF or PowerPoint. Documents appear in Sermon &amp; Events.
+                            {activeMediaBin === 'Videos'
+                              ? 'Click "+ Import Video" to add videos (.mp4, .webm, .mov) to project with sound.'
+                              : 'Click "+ Import Media" to add images, videos, PDF or PowerPoint. Documents appear in Sermon & Events.'}
                           </div>
                         ) : (
                           <div className="grid grid-cols-4 xl:grid-cols-6 gap-3">
                             {binAssets.map((asset) => {
-                              const isStandalone = activeMediaBin === 'Sermon & Events'
+                              const isStandalone = activeMediaBin === 'Sermon & Events' || activeMediaBin === 'Videos'
                               const isActive = activeMediaBin === 'Logos' ? liveState.logoMedia?.id === asset.id : isStandalone
                                 ? liveState.foregroundMedia?.id === asset.id
                                 : liveState.activeBackground?.id === asset.id &&
@@ -1216,7 +1387,9 @@ export const OperatorStudioView: React.FC = () => {
                                   key={asset.id}
                                   onClick={() =>
                                     activeMediaBin === 'Logos' ? updateLiveFlags({ logoMedia: asset }) : asset.documentId ? selectDocumentDeck(asset.documentId) : isStandalone
-                                      ? triggerForegroundGraphic(asset)
+                                      ? activeMediaBin === 'Videos' || asset.mediaType === 'video'
+                                        ? triggerForegroundVideo(asset)
+                                        : triggerForegroundGraphic(asset)
                                       : triggerBackgroundMedia(asset)
                                   }
                                   className={`group relative rounded overflow-hidden aspect-video bg-black cursor-pointer ${
@@ -1247,6 +1420,11 @@ export const OperatorStudioView: React.FC = () => {
                                     />
                                   )}
 
+                                  {activeMediaBin === 'Videos' && (
+                                    <div className="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-emerald-600/90 text-[9px] font-bold text-white flex items-center gap-1">
+                                      <Volume2 className="w-2.5 h-2.5" /> Sound
+                                    </div>
+                                  )}
                                   <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-black/75 flex items-center justify-between text-[10px] text-white">
                                     <span className="truncate">{asset.documentId ? `${asset.documentTitle} (${asset.documentPages} pages)` : asset.title}</span>
                                     <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100">
@@ -1282,7 +1460,7 @@ export const OperatorStudioView: React.FC = () => {
 
                       <div className="h-6 px-3 bg-[#232529] border-t border-[#141517] flex items-center justify-between text-[10px] text-zinc-400">
                         <span>
-                          {activeMediaBin === 'Sermon & Events'
+                          {activeMediaBin === 'Videos' ? 'Mode: Standalone Video Playback (With Sound)' : activeMediaBin === 'Sermon & Events'
                             ? 'Mode: Standalone Presentation Slide'
                             : 'Mode: Background Layer (Plays smoothly behind lyrics)'}
                         </span>
@@ -1309,6 +1487,9 @@ export const OperatorStudioView: React.FC = () => {
                       <ScaledMonitorFrame
                         liveState={liveState}
                         profile={activePreviewProfile}
+                        allowForegroundAudio={operatorOwnsForegroundAudio && activePreviewProfile?.screenType === 'audience'}
+                        onForegroundVideoProgress={handleForegroundVideoProgress}
+                        onForegroundVideoEnded={handleForegroundVideoEnded}
                         className="w-full aspect-video"
                       />
                     )}
@@ -1416,6 +1597,71 @@ export const OperatorStudioView: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            {foregroundVideoAsset && (
+              <div className="px-2.5 py-2 bg-[#1a1c21] border-b border-[#141517] space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[10px]">
+                  <span className="font-semibold text-emerald-300 truncate flex items-center gap-1">
+                    <Volume2 className="w-3 h-3 shrink-0" />
+                    {foregroundVideoAsset.title}
+                  </span>
+                  <span className="font-mono text-zinc-300 shrink-0">
+                    {formatVideoTime(videoProgress.current)} / {formatVideoTime(videoProgress.duration)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => void updateVideoPlayback({ playing: !videoPlayback.playing, positionSeconds: videoProgress.current })}
+                    className="px-2 py-0.5 rounded bg-[#2563eb] hover:bg-blue-500 text-white text-[10px] font-semibold flex items-center gap-1"
+                  >
+                    {videoPlayback.playing ? <Pause className="w-2.5 h-2.5" /> : <Play className="w-2.5 h-2.5" />}
+                    {videoPlayback.playing ? 'Pause' : 'Play'}
+                  </button>
+                  <button
+                    onClick={() => void updateVideoPlayback({ muted: !videoPlayback.muted })}
+                    className={`p-1 rounded ${videoPlayback.muted ? 'bg-red-600/80 text-white' : 'bg-[#32353e] text-zinc-200'}`}
+                    title={videoPlayback.muted ? 'Unmute' : 'Mute'}
+                  >
+                    {videoPlayback.muted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(1, videoProgress.duration || 1)}
+                    step={0.5}
+                    value={Math.min(videoProgress.current, Math.max(1, videoProgress.duration || 1))}
+                    onChange={(e) => {
+                      const nextPos = Number(e.target.value)
+                      setVideoProgress((prev) => ({ ...prev, current: nextPos }))
+                      void updateVideoPlayback({ positionSeconds: nextPos, seekToken: Date.now() })
+                    }}
+                    className="flex-1 min-w-0 accent-blue-500 cursor-pointer"
+                  />
+                  <button
+                    onClick={() => void updateLiveFlags({ foregroundMedia: null })}
+                    className="px-1.5 py-0.5 rounded bg-red-600/90 hover:bg-red-500 text-white text-[10px] font-bold"
+                  >
+                    Stop
+                  </button>
+                </div>
+              </div>
+            )}
+            {operatorOwnsForegroundAudio && activePreviewProfile?.screenType !== 'audience' && foregroundVideoAsset && (
+              <video
+                ref={foregroundFallbackVideoRef}
+                key={foregroundVideoAsset.url}
+                src={foregroundVideoAsset.url}
+                playsInline
+                className="hidden"
+                onLoadedMetadata={(e) => {
+                  const el = e.currentTarget
+                  handleForegroundVideoProgress(el.currentTime, Number.isFinite(el.duration) ? el.duration : 0)
+                  if (!liveState.blackout && !liveState.showLogo && videoPlayback.playing) void el.play().catch(() => undefined)
+                }}
+                onTimeUpdate={(e) => handleForegroundVideoProgress(e.currentTarget.currentTime, Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
+                onEnded={handleForegroundVideoEnded}
+              />
+            )}
 
             {/* LOWER RIGHT: SHOW CONTROLS DRAWER + FAR-RIGHT VERTICAL ICON RAIL */}
             <div className="studio-show-controls flex-1 flex min-h-0">

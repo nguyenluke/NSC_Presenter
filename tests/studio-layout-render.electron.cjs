@@ -355,6 +355,51 @@ app.whenReady().then(async () => {
         check(recentList.textContent.includes('Song 15'), 'Newly chosen song did not appear in 10 recent songs');
         check(!recentList.textContent.includes('Song 10'), 'Recent songs list exceeded 10 songs after adding Song 15');
 
+        // Verify separate Videos section projects video with sound, keeps Motion Loops muted, and exposes transport controls.
+        const loopBg = { id: 201, title: 'Loop Bg', bin: 'Motion Loops', mediaType: 'video', url: 'https://example.invalid/loop.mp4', fitMode: 'cover' };
+        const soundVid = { id: 202, title: 'Sermon Intro', bin: 'Videos', mediaType: 'video', url: 'https://example.invalid/intro.mp4', fitMode: 'contain' };
+        useStudioStore.setState({ mediaAssets: [loopBg, soundVid], liveState: { ...useStudioStore.getState().liveState, activeBackground: loopBg, foregroundMedia: null } });
+        root.render(<OperatorStudioView />); await wait();
+        button('Videos').click(); await wait();
+        check(useStudioStore.getState().activeMediaBin === 'Videos', 'Videos bin tab did not activate');
+        check(Boolean(document.querySelector('[data-testid="videos-transport-bar"]')), 'Videos transport bar missing');
+        check(Boolean(button('+ Import Video')), '+ Import Video button missing in Videos tab');
+        const mediaBinRect = document.querySelector('.studio-media-bin').getBoundingClientRect();
+        const importBtnRect = button('+ Import Video').getBoundingClientRect();
+        check(importBtnRect.height > 0 && importBtnRect.bottom <= mediaBinRect.bottom + 1 && importBtnRect.top >= mediaBinRect.top, '+ Import Video button clipped outside Media Bin');
+        const soundCard = [...document.querySelectorAll('.cursor-pointer')].find((el) => el.textContent?.includes('Sermon Intro'));
+        check(Boolean(soundCard), 'Sermon Intro card missing in Videos tab');
+        soundCard.click(); await wait();
+        check(useStudioStore.getState().liveState.foregroundMedia?.id === 202, 'Clicking video in Videos tab did not project it');
+        check(useStudioStore.getState().liveState.videoPlayback?.playing === true && useStudioStore.getState().liveState.videoPlayback?.muted === false, 'Foreground video did not start playing with sound');
+        document.querySelector('[aria-label="Pause live video"]').click(); await wait();
+        check(useStudioStore.getState().liveState.videoPlayback?.playing === false, 'Pause live video button did not pause');
+        document.querySelector('[aria-label="Mute live video"]').click(); await wait();
+        check(useStudioStore.getState().liveState.videoPlayback?.muted === true, 'Mute live video button did not mute');
+        document.querySelector('[aria-label="Unmute live video"]').click(); await wait();
+        check(useStudioStore.getState().liveState.videoPlayback?.muted === false, 'Unmute live video button did not unmute');
+        document.querySelector('[aria-label="Toggle live video loop"]').click(); await wait();
+        check(useStudioStore.getState().liveState.videoPlayback?.loop === true, 'Loop toggle did not enable loop');
+        const projLiveState = { ...useStudioStore.getState().liveState, activeBackground: loopBg };
+        root.render(<AudienceCanvas staticMedia={false} profile={profile} allowForegroundAudio={true} liveState={projLiveState} />); await wait();
+        const videosInCanvas = [...document.querySelectorAll('video')];
+        const fgVideoEl = document.querySelector('[data-foreground-video-audio]');
+        const bgVideoEl = videosInCanvas.find((el) => el !== fgVideoEl);
+        check(Boolean(bgVideoEl) && bgVideoEl.muted === true, 'Background Motion Loop video was not kept muted');
+        check(Boolean(fgVideoEl) && fgVideoEl.getAttribute('data-foreground-video-audio') === 'on' && fgVideoEl.muted === false, 'Primary Audience output did not enable sound on projected video');
+        root.render(<AudienceCanvas staticMedia={false} profile={profile} allowForegroundAudio={false} liveState={projLiveState} />); await wait();
+        check(document.querySelector('[data-foreground-video-audio]').getAttribute('data-foreground-video-audio') === 'muted' && document.querySelector('[data-foreground-video-audio]').muted === true, 'Secondary Audience output was not muted to avoid multi-screen echo');
+        useStudioStore.setState({ foregroundAudioProfileId: 'test' });
+        root.render(<OperatorStudioView />); await wait();
+        const studioPreviewVidWithOutput = document.querySelector('[data-foreground-video-audio]');
+        check(Boolean(studioPreviewVidWithOutput) && studioPreviewVidWithOutput.getAttribute('data-foreground-video-audio') === 'muted', 'Studio preview did not mute while output window owned audio');
+        useStudioStore.setState({ foregroundAudioProfileId: null });
+        await wait();
+        const studioPreviewVidNoOutput = document.querySelector('[data-foreground-video-audio]');
+        check(Boolean(studioPreviewVidNoOutput) && studioPreviewVidNoOutput.getAttribute('data-foreground-video-audio') === 'on' && studioPreviewVidNoOutput.muted === false, 'Studio preview did not take over video audio when no output window was open');
+        document.querySelector('[aria-label="Stop live video"]').click(); await wait();
+        check(useStudioStore.getState().liveState.foregroundMedia === null, 'Stop live video button did not clear foreground video');
+
         return { passed:true, presets:['top','center','bottom'], customNoticeClearance:true, alignment:true, width:true, spacing:true,
           customShortcuts:true, typingSuppression:true, modalSuppression:true, duplicateDetection:true, recordedBinding:true, previewApply:true };
       } catch(error) { return {error:error.message, stack:error.stack}; } };

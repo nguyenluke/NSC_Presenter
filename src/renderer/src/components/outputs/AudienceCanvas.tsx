@@ -1,5 +1,13 @@
 import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { LineOverflowMode, LivePresentationState, MediaAsset, OutputProfile, SlideCue, TextStyle } from '@shared/types'
+import {
+  LineOverflowMode,
+  LivePresentationState,
+  MediaAsset,
+  OutputProfile,
+  SlideCue,
+  TextStyle,
+  VideoPlaybackState
+} from '@shared/types'
 import { customTextGeometry, normalizeTextLayout } from '@shared/textLayout'
 import { textStyle } from '@shared/textStyle'
 import {
@@ -17,6 +25,9 @@ interface AudienceCanvasProps {
   liveState: LivePresentationState
   profile: OutputProfile
   staticMedia?: boolean
+  allowForegroundAudio?: boolean
+  onForegroundVideoProgress?: (currentSeconds: number, durationSeconds: number) => void
+  onForegroundVideoEnded?: () => void
 }
 
 interface FittedLyricParagraphProps {
@@ -133,6 +144,9 @@ function MediaLayer({
   onReadyRef.current = onReady
 
   useEffect(() => {
+    if (asset?.mediaType === 'video' && videoRef.current) {
+      videoRef.current.muted = true
+    }
     if (staticMedia || !asset || !onReadyRef.current) return
     if (asset.mediaType === 'atmosphere') {
       onReadyRef.current()
@@ -209,6 +223,118 @@ function MediaLayer({
   )
 }
 
+const DEFAULT_VIDEO_PLAYBACK: VideoPlaybackState = {
+  playing: true,
+  loop: false,
+  muted: false,
+  volume: 1,
+  positionSeconds: 0,
+  seekToken: 0,
+  updatedAt: 0
+}
+
+function ForegroundVideoLayer({
+  asset,
+  playback,
+  allowAudio,
+  hiddenByOverlay,
+  staticMedia = false,
+  onProgress,
+  onEnded
+}: {
+  asset: MediaAsset
+  playback: VideoPlaybackState
+  allowAudio: boolean
+  hiddenByOverlay: boolean
+  staticMedia?: boolean
+  onProgress?: (currentSeconds: number, durationSeconds: number) => void
+  onEnded?: () => void
+}): React.ReactElement {
+  const ref = useRef<HTMLVideoElement>(null)
+  const lastSeekTokenRef = useRef<number>(-1)
+  const lastUrlRef = useRef<string>('')
+  const onProgressRef = useRef(onProgress)
+  const onEndedRef = useRef(onEnded)
+  onProgressRef.current = onProgress
+  onEndedRef.current = onEnded
+
+  const shouldMute = staticMedia || !allowAudio || hiddenByOverlay || playback.muted
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.loop = playback.loop
+    el.volume = Math.max(0, Math.min(1, playback.volume))
+    el.muted = shouldMute
+
+    const urlChanged = lastUrlRef.current !== asset.url
+    const seekChanged = lastSeekTokenRef.current !== playback.seekToken
+    if (urlChanged || seekChanged) {
+      lastUrlRef.current = asset.url
+      lastSeekTokenRef.current = playback.seekToken
+      const targetPos = Math.max(0, playback.positionSeconds || 0)
+      if (!Number.isFinite(el.duration) || targetPos <= el.duration) {
+        try {
+          el.currentTime = targetPos
+        } catch {
+          // Will seek in onLoadedMetadata once metadata is loaded.
+        }
+      }
+    }
+
+    if (staticMedia || hiddenByOverlay || !playback.playing) {
+      el.pause()
+    } else {
+      void el.play().catch(() => undefined)
+    }
+  }, [
+    asset.url,
+    shouldMute,
+    hiddenByOverlay,
+    staticMedia,
+    playback.playing,
+    playback.loop,
+    playback.volume,
+    playback.positionSeconds,
+    playback.seekToken
+  ])
+
+  return (
+    <video
+      ref={ref}
+      key={asset.url}
+      src={asset.url}
+      preload={staticMedia ? 'none' : 'auto'}
+      loop={playback.loop}
+      muted={shouldMute}
+      playsInline
+      data-foreground-video-audio={shouldMute ? 'muted' : 'on'}
+      onLoadedMetadata={(e) => {
+        const el = e.currentTarget
+        const targetPos = Math.max(0, playback.positionSeconds || 0)
+        if (targetPos > 0 && Math.abs(el.currentTime - targetPos) > 0.4) {
+          try {
+            el.currentTime = targetPos
+          } catch {
+            // Ignore unseekable stream errors.
+          }
+        }
+        onProgressRef.current?.(el.currentTime, Number.isFinite(el.duration) ? el.duration : 0)
+        if (!staticMedia && !hiddenByOverlay && playback.playing) {
+          void el.play().catch(() => undefined)
+        }
+      }}
+      onTimeUpdate={(e) => {
+        const el = e.currentTarget
+        onProgressRef.current?.(el.currentTime, Number.isFinite(el.duration) ? el.duration : 0)
+      }}
+      onEnded={() => onEndedRef.current?.()}
+      className="absolute inset-0 w-full h-full"
+      style={{ objectFit: asset.fitMode }}
+    />
+  )
+}
+
 function slideSignature(slide: SlideCue | null): string {
   if (!slide) return ''
   return `${slide.id}:${slide.globalIndex}:${slide.primaryText}:${slide.secondaryText}`
@@ -219,7 +345,19 @@ function assetSignature(asset: MediaAsset | null): string {
   return `${asset.id}:${asset.mediaType}:${asset.url}`
 }
 
-const AudienceCanvasInner: React.FC<AudienceCanvasProps> = ({ liveState, profile, staticMedia = false }) => {
+function videoPlaybackSignature(playback?: VideoPlaybackState): string {
+  const p = playback ?? DEFAULT_VIDEO_PLAYBACK
+  return `${p.playing ? 1 : 0}:${p.loop ? 1 : 0}:${p.muted ? 1 : 0}:${p.volume}:${p.positionSeconds}:${p.seekToken}:${p.updatedAt}`
+}
+
+const AudienceCanvasInner: React.FC<AudienceCanvasProps> = ({
+  liveState,
+  profile,
+  staticMedia = false,
+  allowForegroundAudio = false,
+  onForegroundVideoProgress,
+  onForegroundVideoEnded
+}) => {
   const noticeRef = useRef<HTMLDivElement>(null)
   const [noticeBottom, setNoticeBottom] = useState(0)
   const textRef = useRef<HTMLDivElement>(null)
@@ -572,7 +710,7 @@ const AudienceCanvasInner: React.FC<AudienceCanvasProps> = ({ liveState, profile
         />
       )}
 
-      {/* LAYER 2B: Standalone Sermon / Event Design Graphic */}
+      {/* LAYER 2B: Standalone Sermon / Event Design Graphic OR Video Projection With Sound */}
       <div
         className={`absolute inset-0 bg-black ${
           showForegroundGraphic ? 'opacity-100 z-20' : 'opacity-0 pointer-events-none'
@@ -582,7 +720,19 @@ const AudienceCanvasInner: React.FC<AudienceCanvasProps> = ({ liveState, profile
           transitionDuration: `${Math.min(1000, Math.max(150, bgFadeMs))}ms`
         }}
       >
-        <MediaLayer staticMedia={staticMedia} asset={liveState.foregroundMedia} />
+        {liveState.foregroundMedia?.mediaType === 'video' ? (
+          <ForegroundVideoLayer
+            asset={liveState.foregroundMedia}
+            playback={liveState.videoPlayback ?? DEFAULT_VIDEO_PLAYBACK}
+            allowAudio={allowForegroundAudio}
+            hiddenByOverlay={liveState.blackout || liveState.showLogo}
+            staticMedia={staticMedia}
+            onProgress={onForegroundVideoProgress}
+            onEnded={onForegroundVideoEnded}
+          />
+        ) : (
+          <MediaLayer staticMedia={staticMedia} asset={liveState.foregroundMedia} />
+        )}
       </div>
 
       {/* LAYER 3 (Outgoing Slide Exit) */}
@@ -683,6 +833,7 @@ const AudienceCanvasInner: React.FC<AudienceCanvasProps> = ({ liveState, profile
 
 export const AudienceCanvas = memo(AudienceCanvasInner, (prev, next) => {
   if (prev.staticMedia !== next.staticMedia) return false
+  if (prev.allowForegroundAudio !== next.allowForegroundAudio) return false
   if (prev.profile !== next.profile) return false
   const a = prev.liveState
   const b = next.liveState
@@ -695,6 +846,7 @@ export const AudienceCanvas = memo(AudienceCanvasInner, (prev, next) => {
     slideSignature(a.currentSlide) === slideSignature(b.currentSlide) &&
     assetSignature(a.activeBackground) === assetSignature(b.activeBackground) &&
     assetSignature(a.foregroundMedia) === assetSignature(b.foregroundMedia) &&
-    assetSignature(a.logoMedia) === assetSignature(b.logoMedia)
+    assetSignature(a.logoMedia) === assetSignature(b.logoMedia) &&
+    videoPlaybackSignature(a.videoPlayback) === videoPlaybackSignature(b.videoPlayback)
   )
 })

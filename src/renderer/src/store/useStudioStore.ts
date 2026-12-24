@@ -12,7 +12,8 @@ import {
   ServiceSetId,
   SlideCue,
   Song,
-  SongInput
+  SongInput,
+  VideoPlaybackState
 } from '@shared/types'
 
 export function songSectionEntries(song: Song | undefined | null) {
@@ -74,6 +75,7 @@ interface StudioStore {
   activeServiceSet: ServiceSetId
   setActiveServiceSet: (setId: ServiceSetId) => void
   liveState: LivePresentationState
+  foregroundAudioProfileId: string | null
 
   refreshLibrarySongs: () => Promise<void>
   bootstrap: () => Promise<void>
@@ -92,6 +94,8 @@ interface StudioStore {
 
   triggerBackgroundMedia: (asset: MediaAsset) => Promise<void>
   triggerForegroundGraphic: (asset: MediaAsset) => Promise<void>
+  triggerForegroundVideo: (asset: MediaAsset) => Promise<void>
+  updateVideoPlayback: (patch: Partial<VideoPlaybackState>) => Promise<void>
   updateLiveFlags: (partial: Partial<LivePresentationState>) => Promise<void>
 
   saveSong: (input: SongInput) => Promise<Song | undefined>
@@ -129,6 +133,15 @@ const defaultLiveState: LivePresentationState = {
   nextSlide: null,
   activeBackground: null,
   foregroundMedia: null,
+  videoPlayback: {
+    playing: true,
+    loop: false,
+    muted: false,
+    volume: 1,
+    positionSeconds: 0,
+    seekToken: 0,
+    updatedAt: 0
+  },
   clearText: false,
   clearBackground: false,
   blackout: false,
@@ -201,6 +214,7 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   activeServiceSet: 'sunday',
   setActiveServiceSet: (setId) => set({ activeServiceSet: setId }),
   liveState: defaultLiveState,
+  foregroundAudioProfileId: null,
 
   bootstrap: async () => {
     const data = await window.nscApi.bootstrap()
@@ -213,12 +227,18 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
       outputProfiles: data.outputProfiles,
       displays: data.displays,
       liveState: data.liveState,
+      foregroundAudioProfileId: data.foregroundAudioProfileId ?? null,
       storagePath: data.storagePath,
       selectedSongId: data.songs[0]?.id ?? null
     })
 
-    window.nscApi.onStateSync(({ liveState, outputProfiles }) => {
-      set({ liveState, outputProfiles })
+    window.nscApi.onStateSync(({ liveState, outputProfiles, foregroundAudioProfileId }) => {
+      set((state) => ({
+        liveState,
+        outputProfiles,
+        foregroundAudioProfileId:
+          foregroundAudioProfileId !== undefined ? foregroundAudioProfileId : state.foregroundAudioProfileId
+      }))
     })
 
     window.nscApi.onDisplaysChanged((newDisplays) => {
@@ -348,6 +368,10 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   },
 
   triggerForegroundGraphic: async (asset) => {
+    if (asset.mediaType === 'video') {
+      await get().triggerForegroundVideo(asset)
+      return
+    }
     const updated = await window.nscApi.updateLiveState({
       foregroundMedia: asset,
       blackout: false,
@@ -356,6 +380,46 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
         activeSongTitle: asset.documentTitle ?? asset.title, activeSongKey: '', activeSlideGlobalIndex: -1 } : {})
     })
     set({ liveState: updated, selectedDocumentId: asset.documentId ?? null })
+  },
+
+  triggerForegroundVideo: async (asset) => {
+    const prevPlayback = get().liveState.videoPlayback
+    const now = Date.now()
+    const updated = await window.nscApi.updateLiveState({
+      foregroundMedia: asset,
+      blackout: false,
+      showLogo: false,
+      videoPlayback: {
+        playing: true,
+        loop: prevPlayback?.loop ?? false,
+        muted: false,
+        volume: prevPlayback?.volume && prevPlayback.volume > 0 ? prevPlayback.volume : 1,
+        positionSeconds: 0,
+        seekToken: now,
+        updatedAt: now
+      }
+    })
+    set({ liveState: updated, selectedDocumentId: null })
+  },
+
+  updateVideoPlayback: async (patch) => {
+    const current = get().liveState.videoPlayback ?? {
+      playing: true,
+      loop: false,
+      muted: false,
+      volume: 1,
+      positionSeconds: 0,
+      seekToken: 0,
+      updatedAt: 0
+    }
+    const updated = await window.nscApi.updateLiveState({
+      videoPlayback: {
+        ...current,
+        ...patch,
+        updatedAt: Date.now()
+      }
+    })
+    set({ liveState: updated })
   },
 
   updateLiveFlags: async (partial) => {
@@ -574,6 +638,7 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
       outputProfiles: data.outputProfiles,
       displays: data.displays,
       liveState: data.liveState,
+      foregroundAudioProfileId: data.foregroundAudioProfileId ?? null,
       selectedSongId: data.songs[0]?.id ?? null
     })
     return true

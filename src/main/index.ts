@@ -22,7 +22,7 @@ import { getAppIconPath } from './appIcon'
 import { KeyboardSettings } from './keyboardSettings'
 import { tickTimer } from '../shared/timer'
 import { DocumentImporter } from './documentImport'
-import { importVisualFiles, VISUAL_IMPORT_FILTERS } from './visualImport'
+import { importVisualFiles, VIDEO_ONLY_IMPORT_FILTERS, VISUAL_IMPORT_FILTERS } from './visualImport'
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -36,6 +36,9 @@ protocol.registerSchemesAsPrivileged([
     }
   }
 ])
+
+// Allow projected videos with sound to auto-play cleanly in output screens without needing a click inside those windows.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 
 let operatorWindow: BrowserWindow | null = null
 let db: PresenterDatabase
@@ -55,6 +58,15 @@ let liveState: LivePresentationState = {
   nextSlide: null,
   activeBackground: null,
   foregroundMedia: null,
+  videoPlayback: {
+    playing: true,
+    loop: false,
+    muted: false,
+    volume: 1,
+    positionSeconds: 0,
+    seekToken: 0,
+    updatedAt: 0
+  },
   clearText: false,
   clearBackground: false,
   blackout: false,
@@ -226,6 +238,7 @@ function registerIpcHandlers(): void {
       outputProfiles: db.getOutputProfiles(),
       displays: displayRouter.getDisplays(),
       liveState,
+      foregroundAudioProfileId: displayRouter.getForegroundAudioProfileId(db.getOutputProfiles()),
       storagePath: db.getStorageDirectory()
     }
   })
@@ -267,7 +280,9 @@ function registerIpcHandlers(): void {
     requireOperator(event)
     if (documentImporter.busy || mediaStorage.busy) throw new Error('Wait for the current media operation to finish.')
     const result = await dialog.showOpenDialog(operatorWindow!, {
-      title: 'Import Images, Videos or Sermon Documents', properties: ['openFile', 'multiSelections'], filters: VISUAL_IMPORT_FILTERS
+      title: targetBin === 'Videos' ? 'Import Videos (With Sound)' : 'Import Images, Videos or Sermon Documents',
+      properties: ['openFile', 'multiSelections'],
+      filters: targetBin === 'Videos' ? VIDEO_ONLY_IMPORT_FILTERS : VISUAL_IMPORT_FILTERS
     })
     if (result.canceled || !result.filePaths.length) return db.getMediaAssets()
     try {
@@ -379,6 +394,7 @@ function registerIpcHandlers(): void {
       outputProfiles: db.getOutputProfiles(),
       displays: displayRouter.getDisplays(),
       liveState,
+      foregroundAudioProfileId: displayRouter.getForegroundAudioProfileId(db.getOutputProfiles()),
       storagePath: db.getStorageDirectory()
     }
   })
@@ -436,6 +452,9 @@ app.whenReady().then(async () => {
       }
     }
   )
+  displayRouter.setOnOutputClosed(() => {
+    displayRouter.broadcast(liveState, db.getOutputProfiles(), operatorWindow)
+  })
   displayRouter.attachHotplugListeners()
 
   registerIpcHandlers()

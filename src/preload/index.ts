@@ -102,11 +102,11 @@ const nscApi = {
     ipcRenderer.send('nsc:window-control', action),
 
   onStateSync: (
-    callback: (data: { liveState: LivePresentationState; outputProfiles: OutputProfile[] }) => void
+    callback: (data: { liveState: LivePresentationState; outputProfiles: OutputProfile[]; foregroundAudioProfileId?: string | null }) => void
   ): (() => void) => {
     const handler = (
       _event: Electron.IpcRendererEvent,
-      data: { liveState: LivePresentationState; outputProfiles: OutputProfile[] }
+      data: { liveState: LivePresentationState; outputProfiles: OutputProfile[]; foregroundAudioProfileId?: string | null }
     ): void => callback(data)
     ipcRenderer.on('nsc:state-sync', handler)
     return () => ipcRenderer.removeListener('nsc:state-sync', handler)
